@@ -9,10 +9,14 @@ Run these from the repository on Windows with 64-bit Python 3.12.
 .\scripts\test.cmd -ra
 ```
 
-If pytest cannot write to the default temporary directory or cache, use a dedicated temporary directory inside the virtual environment and disable the cache provider.
+By default, the launcher gives each invocation a fresh temporary directory inside `.venv`, removes its own directory after pytest exits, and disables pytest's repository cache. It forwards pytest arguments and exit codes. Simultaneous launches use separate temporary directories.
+
+An explicit `--basetemp` takes precedence. Pytest clears that directory before using it, so reserve it for test output. The launcher leaves that directory alone after the run. Cache options such as `--lf`, `--cache-show`, `-p cacheprovider`, and `-o cache_dir=...` use pytest's cache behavior. The launcher also honors these options in `PYTEST_ADDOPTS` and pytest's configured `addopts`. [Pytest temporary directories](https://docs.pytest.org/en/stable/how-to/tmp_path.html#temporary-directory-location-and-retention) · [Pytest cache](https://docs.pytest.org/en/stable/how-to/cache.html)
+
+To keep test output in a specified directory and use a custom cache, run this command.
 
 ```powershell
-.\scripts\test.cmd -ra -p no:cacheprovider --basetemp .\.venv\pytest-tmp
+.\scripts\test.cmd -ra --basetemp ".\.venv\test output" -o "cache_dir=.venv\test cache"
 ```
 
 The suite defaults to Qt's offscreen platform. Run these commands in an interactive session to use the native Windows platform.
@@ -23,7 +27,7 @@ $env:QT_QPA_PLATFORM = 'windows'
 Remove-Item Env:QT_QPA_PLATFORM
 ```
 
-The suite checks application startup and version consistency, settings and geometry, atomic saves, and schema 1 migration. Screenshot coverage includes full-resolution pixel and alpha round trips, Save As independence, all three import routes, edit and cancellation behavior, corrupt payloads, and safety limits. Tests use temporary project, image, and settings files and synthesize clipboard and drop input.
+The suite checks application startup and version consistency, settings and geometry, atomic saves, and schema 1 migration. Screenshot coverage includes full-resolution pixel and alpha round trips, Save As independence, all three import routes, edit and cancellation behavior, corrupt payloads, and safety limits. Launcher tests exercise unusable default storage, concurrent runs, cleanup after both pass and failure, explicit pytest settings, paths with spaces, and Windows batch exit codes.
 
 ## v0.0.1 verification
 
@@ -31,6 +35,7 @@ The suite checks application startup and version consistency, settings and geome
 - Setup, test, and launch scripts ran from an isolated copy with spaces in the path. The launch check opened the native window and closed it using a test timer. Both workspaces and a loaded screenshot preview were inspected at the 960 × 660 minimum size.
 - The owner reported 24 automated tests and 11 manual acceptance checks passed on Windows for commit `bfdc5cc`.
 - After adding screenshot persistence, the offscreen and native Windows runs each passed all 48 tests with zero failures and zero skips. Native manual acceptance of the new persistence workflow is pending.
+- After updating the test launcher, concurrent offscreen and native Windows runs each passed all 55 tests with an unusable default pytest temp path. A separate run from a checkout path containing spaces also passed all 55 tests and confirmed cleanup without creating a repository cache.
 
 ## Windows acceptance checklist
 

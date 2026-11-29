@@ -20,7 +20,7 @@ To run the same workflow directly, use these commands.
 python -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -e '.[test]'
 & .\.venv\Scripts\python.exe -m majesticsub
-& .\.venv\Scripts\python.exe -m pytest -ra
+& .\.venv\Scripts\python.exe .\scripts\run_pytest.py -ra
 ```
 
 Use `py -3.12 -m venv .venv` for the first command if you launch Python through `py`.
