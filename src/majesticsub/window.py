@@ -1,5 +1,6 @@
 """Main window, project actions, and application preferences."""
 
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSignalBlocker
@@ -9,14 +10,21 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QTabWidget,
     QVBoxLayout,
 )
 
 from . import __version__
-from .project import PROJECT_EXTENSION, Project, ProjectError, load_project, save_project
+from .project import (
+    PROJECT_EXTENSION, Project, ProjectError, load_project, portable_reference, resolve_reference,
+    save_project,
+)
 from .screenshot import ScreenshotError, decode_screenshot
 from .settings import remembers_window_geometry, store_window_geometry, window_geometry
 from .workspaces import FontFinder, VisualEditor
@@ -38,7 +46,7 @@ class MainWindow(QMainWindow):
         if geometry:
             self.restoreGeometry(geometry)
 
-        self.editor = VisualEditor()
+        self.editor = VisualEditor(settings)
         self.font_finder = FontFinder()
         self.tabs = QTabWidget()
         self.tabs.addTab(self.editor, "Visual ASS Editor")
@@ -46,6 +54,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.tabs)
         self.font_finder.translated_text.textChanged.connect(self._update_title)
         self.font_finder.screenshot_changed.connect(self._update_screenshot_dirty)
+        self.editor.media.references_changed.connect(self._update_title)
         self._create_menus()
         self._update_title()
         self.statusBar().showMessage("Ready")
@@ -56,11 +65,22 @@ class MainWindow(QMainWindow):
 
     @property
     def current_project(self) -> Project:
-        return Project(self._translated_text(), self.font_finder.screenshot)
+        video, ass = self._references()
+        return Project(self._translated_text(), self.font_finder.screenshot, video, ass)
+
+    def _references(self) -> tuple[str | None, str | None]:
+        media = self.editor.media
+        return (
+            str(media.video_path) if media.video_path is not None else None,
+            str(media.ass_path) if media.ass_path is not None else None,
+        )
 
     @property
     def has_unsaved_changes(self) -> bool:
-        return self._screenshot_dirty or self._translated_text() != self.saved_project.translated_text
+        return (
+            self._screenshot_dirty or self._translated_text() != self.saved_project.translated_text
+            or self._references() != (self.saved_project.video_path, self.saved_project.ass_path)
+        )
 
     def _update_screenshot_dirty(self) -> None:
         self._screenshot_dirty = self.font_finder.screenshot != self.saved_project.screenshot
@@ -81,6 +101,9 @@ class MainWindow(QMainWindow):
         file_menu.addAction("&Open Project…", shortcuts.Open, self.open_project)
         file_menu.addAction("&Save Project", shortcuts.Save, self.save_project)
         file_menu.addAction("Save Project &As…", shortcuts.SaveAs, self.save_project_as)
+        file_menu.addSeparator()
+        file_menu.addAction("Open &Video…", self.editor.media.choose_video)
+        file_menu.addAction("Open &ASS…", self.editor.media.choose_ass)
         file_menu.addSeparator()
         file_menu.addAction("E&xit", shortcuts.Quit, self.close)
 
@@ -112,6 +135,10 @@ class MainWindow(QMainWindow):
                 self.font_finder.show_screenshot(project.screenshot, image)
             else:
                 self.font_finder.clear_screenshot()
+        with QSignalBlocker(self.editor.media):
+            self.editor.media.set_references(
+                resolve_reference(project.video_path, path), resolve_reference(project.ass_path, path)
+            )
         self.saved_project = self.current_project
         self._screenshot_dirty = False
         self._update_title()
@@ -178,7 +205,11 @@ class MainWindow(QMainWindow):
     def _save_to(self, path: Path) -> bool:
         project = self.current_project
         try:
-            save_project(path, project)
+            save_project(path, replace(
+                project,
+                video_path=portable_reference(project.video_path, path),
+                ass_path=portable_reference(project.ass_path, path),
+            ))
         except (OSError, UnicodeError, ProjectError) as error:
             QMessageBox.warning(self, "Could Not Save Project", str(error))
             return False
@@ -202,11 +233,37 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.addWidget(remember)
+        paths = QFormLayout()
+        fields = {}
+        for label, key, file_filter in (
+            ("libmpv DLL", "media/libmpv", "libmpv library (*.dll)"),
+            ("FFprobe", "media/ffprobe", "FFprobe executable (*.exe)"),
+        ):
+            field = QLineEdit(self.settings.value(key, "", type=str))
+            field.setMinimumWidth(280)
+            browse = QPushButton("Browse…")
+            browse.clicked.connect(
+                lambda checked=False, widget=field, formats=file_filter: self._pick_dependency(dialog, widget, formats)
+            )
+            row = QHBoxLayout()
+            row.addWidget(field)
+            row.addWidget(browse)
+            paths.addRow(label, row)
+            fields[key] = field
+        layout.addLayout(paths)
         layout.addWidget(buttons)
         if dialog.exec():
             self.settings.setValue("window/rememberGeometry", remember.isChecked())
+            for key, field in fields.items():
+                self.settings.setValue(key, field.text().strip())
             store_window_geometry(self.settings, self.saveGeometry())
             self.statusBar().showMessage("Settings saved", 4000)
+
+    @staticmethod
+    def _pick_dependency(dialog, field, formats) -> None:
+        filename, _ = QFileDialog.getOpenFileName(dialog, "Select an installed media dependency", field.text(), formats)
+        if filename:
+            field.setText(filename)
 
     def show_about(self) -> None:
         QMessageBox.about(
@@ -215,6 +272,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self._confirm_project_change():
+            self.editor.media.shutdown()
             store_window_geometry(self.settings, self.saveGeometry())
             event.accept()
         else:

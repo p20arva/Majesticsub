@@ -3,12 +3,10 @@
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
-    QGraphicsScene,
-    QGraphicsView,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -17,12 +15,12 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSplitter,
-    QStackedLayout,
     QVBoxLayout,
     QWidget,
 )
 
 from .project import Screenshot
+from .preview import MediaPreview
 from .screenshot import (
     ScreenshotError,
     encode_screenshot,
@@ -61,37 +59,17 @@ def _planned_button(label: str) -> QPushButton:
 
 
 class VisualEditor(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, settings) -> None:
         super().__init__()
         tools = _panel("Tools", *(_planned_button(name) for name in TOOLS))
         tools.layout().addStretch()
         tools.setFixedWidth(126)
 
-        self.canvas = QGraphicsView()
-        self.canvas.setScene(QGraphicsScene(self.canvas))
-        self.canvas.setBackgroundBrush(QColor("#10151e"))
-        self.canvas.setAccessibleName("ASS preview canvas")
-        self.canvas.setMinimumHeight(190)
-        canvas_area = QWidget()
-        canvas_layers = QStackedLayout(canvas_area)
-        canvas_layers.setStackingMode(QStackedLayout.StackingMode.StackAll)
-        canvas_layers.addWidget(self.canvas)
-        empty_message = _quiet_label("Video preview and scene tools are planned.")
-        empty_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_message.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        canvas_layers.addWidget(empty_message)
-        canvas_layers.setCurrentWidget(empty_message)
-
-        playback = QWidget()
-        playback_bar = QHBoxLayout(playback)
-        playback_bar.setContentsMargins(0, 0, 0, 0)
-        for label in ("Previous frame", "Play", "Next frame"):
-            playback_bar.addWidget(_planned_button(label))
-        playback_bar.addStretch()
-        preview = _panel("Preview", canvas_area, playback)
+        self.media = MediaPreview(settings)
+        self.canvas = self.media.canvas
+        preview = _panel("Preview", self.media)
         preview.layout().setStretch(0, 1)
-        timeline = _panel("Timeline", _quiet_label("Tracks and keyframes are planned."))
-        timeline.layout().addStretch()
+        timeline = _panel("Timeline", self.media.timeline)
         timeline.setMinimumHeight(90)
         center = QSplitter(Qt.Orientation.Vertical)
         center.setChildrenCollapsible(False)
@@ -101,6 +79,7 @@ class VisualEditor(QWidget):
 
         inspector = QSplitter(Qt.Orientation.Vertical)
         inspector.setChildrenCollapsible(False)
+        inspector.addWidget(_panel("Media information", self.media.metadata))
         for title, message in (
             ("Object properties", "Object editing is planned."),
             ("Layers", "Layer editing is planned."),
@@ -108,7 +87,7 @@ class VisualEditor(QWidget):
             panel = _panel(title, _quiet_label(message))
             panel.layout().addStretch()
             inspector.addWidget(panel)
-        inspector.setSizes([290, 210])
+        inspector.setSizes([300, 105, 105])
         inspector.setMinimumWidth(190)
 
         editing_area = QSplitter(Qt.Orientation.Horizontal)

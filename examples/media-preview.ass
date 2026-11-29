@@ -1,0 +1,19 @@
+[Script Info]
+Title: Majesticsub media preview demo
+ScriptType: v4.00+
+PlayResX: 320
+PlayResY: 180
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Demo,Arial,23,&H00FFFFFF,&H0000FFFF,&H00292119,&H50000000,-1,0,0,0,100,100,0,0,1,2,1,7,12,12,12,1
+Style: Fallback,Majesticsub Missing Test Face,16,&H0000FFFF,&H0000FFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,12,12,12,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.10,0:00:00.60,Demo,,0,0,0,,{\an7\pos(24,18)\bord0\shad0\1c&H10D8FF&\p1}m 0 0 l 70 0 70 32 0 32
+Dialogue: 0,0:00:00.65,0:00:02.15,Demo,,0,0,0,,{\move(24,42,185,62,0,1450)\frz-12\frx17\fry-21\fscx112\fscy86\t(200,1150,\frz12\fry24\fscx90)\fad(130,150)}Motion
+Dialogue: 0,0:00:02.20,0:00:03.35,Demo,,0,0,0,,{\pos(52,64)\clip(55,60,132,99)\fad(140,150)}Rectangular clip
+Dialogue: 0,0:00:03.40,0:00:04.55,Demo,,0,0,0,,{\pos(55,72)\clip(m 45 67 l 183 80 141 112 59 103)\fad(100,140)}Vector clip
+Dialogue: 0,0:00:04.60,0:00:05.75,Fallback,,0,0,0,,{\pos(32,112)\fad(120,120)}Font fallback

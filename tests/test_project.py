@@ -27,6 +27,8 @@ def test_project_round_trip_and_replace(tmp_path):
         "schema_version": SCHEMA_VERSION,
         "translated_text": project.translated_text,
         "screenshot": None,
+        "video_path": None,
+        "ass_path": None,
     }
     assert list(tmp_path.iterdir()) == [path]
 
@@ -37,9 +39,11 @@ def test_embedded_screenshot_round_trip(tmp_path):
     save_project(path, project)
     assert load_project(path) == project
     assert json.loads(path.read_bytes()) == {
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION,
         "translated_text": "Text",
         "screenshot": {"png_base64": ONE_PIXEL_PNG, "label": "看板.png"},
+        "video_path": None,
+        "ass_path": None,
     }
     assert list(tmp_path.iterdir()) == [path]
 
@@ -54,9 +58,11 @@ def test_schema_one_upgrades_on_save(tmp_path):
 
     save_project(path, project)
     assert json.loads(path.read_bytes()) == {
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION,
         "translated_text": "Legacy project",
         "screenshot": None,
+        "video_path": None,
+        "ass_path": None,
     }
 
 

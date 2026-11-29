@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 PROJECT_EXTENSION = ".msub"
 MAX_PROJECT_BYTES = 48 * 1024 * 1024
 MAX_PNG_BYTES = 32 * 1024 * 1024
@@ -60,6 +60,40 @@ class Screenshot:
 class Project:
     translated_text: str = ""
     screenshot: Screenshot | None = None
+    video_path: str | None = None
+    ass_path: str | None = None
+
+
+def _reference(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or "\x00" in value or len(value) > 32767:
+        raise ProjectError("Media references must be nonempty filesystem paths or null.")
+    try:
+        value.encode("utf-8")
+    except UnicodeError as error:
+        raise ProjectError("A media reference contains invalid Unicode.") from error
+    return value
+
+
+def resolve_reference(reference: str | None, project_path: Path | None) -> Path | None:
+    if reference is None:
+        return None
+    path = Path(reference)
+    if not path.is_absolute() and project_path is not None and not path.drive and not path.root:
+        path = project_path.parent / path
+    return path
+
+
+def portable_reference(reference: str | None, project_path: Path) -> str | None:
+    if reference is None:
+        return None
+    path = Path(reference)
+    if path.is_absolute() and path.is_relative_to(project_path.parent):
+        relative = path.relative_to(project_path.parent)
+        if ".." not in relative.parts:
+            return relative.as_posix()
+    return reference
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -101,11 +135,13 @@ def load_project(path: Path) -> Project:
     if not isinstance(data, dict) or type(data.get("schema_version")) is not int:
         raise ProjectError("The project must contain an integer schema_version.")
     version = data["schema_version"]
-    if version not in (1, SCHEMA_VERSION):
+    if version not in (1, 2, SCHEMA_VERSION):
         raise ProjectError(f"Project schema version {version} is unsupported.")
     fields = {"schema_version", "translated_text"}
-    if version == SCHEMA_VERSION:
+    if version >= 2:
         fields.add("screenshot")
+    if version == SCHEMA_VERSION:
+        fields.update(("video_path", "ass_path"))
     if data.keys() != fields or not isinstance(data["translated_text"], str):
         raise ProjectError(f"The project fields do not match schema {version}.")
     try:
@@ -115,6 +151,8 @@ def load_project(path: Path) -> Project:
     return Project(
         translated_text=data["translated_text"],
         screenshot=_load_screenshot(data.get("screenshot")),
+        video_path=_reference(data.get("video_path")),
+        ass_path=_reference(data.get("ass_path")),
     )
 
 
@@ -130,6 +168,8 @@ def save_project(path: Path, project: Project) -> None:
         "schema_version": SCHEMA_VERSION,
         "translated_text": project.translated_text,
         "screenshot": embedded,
+        "video_path": _reference(project.video_path),
+        "ass_path": _reference(project.ass_path),
     }
     contents = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     if len(contents) > MAX_PROJECT_BYTES:

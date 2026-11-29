@@ -29,6 +29,51 @@ Remove-Item Env:QT_QPA_PLATFORM
 
 The suite checks application startup and version consistency, settings and geometry, atomic saves, and schema 1 migration. Screenshot coverage includes full-resolution pixel and alpha round trips, Save As independence, all three import routes, edit and cancellation behavior, corrupt payloads, and safety limits. Launcher tests exercise unusable default storage, concurrent runs, cleanup after both pass and failure, explicit pytest settings, paths with spaces, and Windows batch exit codes.
 
+## v0.0.2 media acceptance
+
+Media unit and Qt state tests exercise FFprobe metadata, source time bases, CFR and VFR index behavior, missing and duplicate timestamps, boundaries, rounding, project migration, dirty state, and relinking without native dependencies. The optional integration tests start a real configured libmpv DLL and FFprobe. They generate color-marked video with FFmpeg, verify decoded pixels before and after seeks, and exercise real libass, external subtitle controls, frame navigation, resize, scene input, source file release, and stale session cancellation. The pytest launcher uses the same isolated storage for both test sets.
+
+Set the DLL path in the environment for the real media tests. Use FFmpeg on PATH or an absolute `MAJESTICSUB_TEST_FFMPEG` path. The integration tests skip with a stated reason when Windows, the explicit libmpv setting, or the relevant FFmpeg capability is unavailable. Test audio uses libmpv's null sink for deterministic playback.
+
+```powershell
+$env:MAJESTICSUB_LIBMPV = 'C:\Media Tools\mpv\libmpv-2.dll'
+$env:MAJESTICSUB_FFPROBE = 'C:\Media Tools\ffmpeg\bin\ffprobe.exe'
+$env:MAJESTICSUB_TEST_FFMPEG = 'C:\Media Tools\ffmpeg\bin\ffmpeg.exe'
+.\scripts\test.cmd -ra
+$env:QT_QPA_PLATFORM = 'windows'
+.\scripts\test.cmd -ra
+Remove-Item Env:QT_QPA_PLATFORM
+```
+
+Generate a six-second synthetic demonstration video with the same FFmpeg installation, then open [the demo ASS](../examples/media-preview.ass).
+
+```powershell
+& $env:MAJESTICSUB_TEST_FFMPEG -f lavfi -i 'testsrc2=size=320x180:rate=24:duration=6' -f lavfi -i 'sine=frequency=440:duration=6' -c:v libx264 -pix_fmt yuv420p -c:a aac "$env:TEMP\majesticsub-demo.mp4"
+.\scripts\run.cmd
+```
+
+### Windows owner checklist
+
+- On Windows 10 and Windows 11, verify version 0.0.2, both workspaces, screenshot import, and an older schema 1 or 2 project. Confirm Smart Font Finder and Save remain usable with an absent media dependency.
+- Use the native dialog and Explorer drop to open a local H.264 MP4 and H.265 MKV. Verify metadata, audible playback, A/V alignment, pause, mute, and volume. Include one VFR sample and check the time display and frame number.
+- Seek using the timeline and timestamp field. Verify canvas-focused Space, Left, Right, Home and End, before and after indexing. Check that rapid timeline changes and new video opens keep the UI responsive.
+- Open the demo ASS. Confirm placement in fit and actual-size modes at two window sizes and at 125% or 150% DPI. Verify playback and paused frames, backward and forward steps, visibility, reload, and unload.
+- Save a project alongside its media, then move the project and its relative media together. Reopen, temporarily move the video and ASS out of place, and reopen again. Verify text and screenshot survive, Locate works, and changes persist only after Save. Check Save As with a destination elsewhere.
+- While a video is indexing, open another video or close the app. Verify the earlier session releases the file. Try malformed media and confirm a failed replacement preserves the previous working video.
+
+See the tested backend, timing limitations and measured sample results in [Media engine](MEDIA_ENGINE.md).
+
+### Development verification
+
+| Windows 10 run | Passed | Failed | Skipped | Time |
+| --- | ---: | ---: | ---: | ---: |
+| Offscreen Qt with the configured backend | 72 | 0 | 0 | 15.52 s |
+| Native Windows Qt with the configured backend | 72 | 0 | 0 | 16.82 s |
+| Offscreen Qt with no DLL configured | 67 | 0 | 5 | 8.97 s |
+| Native Qt at 150% scaling, targeted placement and overlay test | 1 | 0 | 0 | 2.00 s |
+
+All 55 foundation regressions ran in the full suites. The five skips in the dependency-free run were the real media integration cases. The DPI run selected only the placement and overlay case. Functional acceptance on Windows 11 and audible A/V alignment on the owner's speakers remain open.
+
 ## v0.0.1 owner acceptance
 
 The owner approved v0.0.1 at commit `bc69a2ddd3c4ca327b5aac615fd4bac4c8602324`.
@@ -57,7 +102,7 @@ The release reruns used Windows 10 build 19045, Python 3.12.10, PySide6 6.12.0, 
 
 The release reruns did not emit the reported watcher warnings. Only the two pre-existing pytest directories remained after both runs ended. Earlier launcher checks also passed with an unusable default pytest temp path and from a checkout path containing spaces.
 
-## Windows acceptance checklist
+## v0.0.1 Windows acceptance checklist
 
 - Run setup, launch, and tests as a standard user from a directory whose name contains spaces. Repeat acceptance on Windows 10 and Windows 11.
 - Confirm the main window and **Help → About Majesticsub** show v0.0.1. Switch workspaces using both tabs and the **View** menu. Resize the window and check the preview, properties, layers, and timeline remain usable. Confirm the editor tools and playback controls are disabled.

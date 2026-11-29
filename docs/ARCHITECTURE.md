@@ -10,24 +10,30 @@
 | `project.py` | Immutable project value, schema validation, and disk I/O using the Python standard library |
 | `screenshot.py` | Local image and MIME input, full-resolution PNG encoding, and PNG decoding using Qt |
 | `settings.py` | Per-user Qt INI settings |
+| `media.py`, `mpv.py` | Local dependency discovery, integer/rational timing and metadata, and the libmpv API binding |
+| `playback.py`, `preview.py` | Player lifecycle, cancellable FFprobe jobs, Qt scene compositing, and controls |
 
 The package's `__version__` supplies setuptools metadata, the Qt application version, the window title, and About. The project schema version evolves independently.
 
-Qt Widgets provides native desktop events and resizable layouts. The editor uses `QGraphicsView` and `QGraphicsScene` as the initial preview canvas. Qt owns presentation and interactions. Future editable scene, timing, and export behavior belong in UI-independent modules with tests. Video playback and actual ASS rendering will be evaluated in the media proof of concept.
+Qt Widgets provides native desktop events and resizable layouts. The editor composites libmpv software-rendered video and ASS into a `QGraphicsPixmapItem` in `QGraphicsScene`. Future scene items can draw and receive events above the video. FFprobe inspects the video stream and indexes decoded frame timestamps asynchronously. Future editable scene and export behavior belong in UI-independent modules with tests. [Media architecture and timing](MEDIA_ENGINE.md)
 
 ## Project format
 
-Schema 2 stores UTF-8 JSON in a `.msub` file.
+Schema 3 stores UTF-8 JSON in a `.msub` file.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "translated_text": "Translated sign",
-  "screenshot": null
+  "screenshot": null,
+  "video_path": "media/episode.mkv",
+  "ass_path": "sign.ass"
 }
 ```
 
-All three fields are required. A project with a screenshot uses an object with `png_base64` and `label` in place of `null`. The label is the source filename or input label and can be empty. Schema 1 projects have only `schema_version` and `translated_text`. They open with an empty screenshot and are written as schema 2 on the next save.
+All five fields are required. A project with a screenshot uses an object with `png_base64` and `label` in place of `null`. The label is the source filename or input label and can be empty. Schema 1 projects have only `schema_version` and `translated_text`. Schema 2 adds `screenshot`. Both versions are written as schema 3 on the next save.
+
+Video and ASS references are paths or `null`. Save stores paths inside the project's directory tree as relative paths with forward slashes. Other files retain absolute paths. Opening a project resolves relative paths against its directory, including when the target is missing. Save As recomputes relative paths for its own destination. Locate actions replace unresolved references in memory and count as edits. Playback position, volume, and preview settings are session state.
 
 The Qt-free project layer validates UTF-8 JSON, the schema, strict Base64 decoding, PNG header and end markers, and payload and dimension limits. The Qt image codec validates the PNG pixel data before the application applies the new project. A failed read or write leaves the active document in place.
 
@@ -49,4 +55,4 @@ The format can evolve to include durable object, layer, keyframe, animation curv
 
 ## Settings and data
 
-The Windows settings file is `%APPDATA%\Majesticsub\Majesticsub.ini`. It contains the preference for restoring window geometry and, when enabled, the saved geometry. The application reads user-selected media as input and writes projects only when the user saves.
+The Windows settings file is `%APPDATA%\Majesticsub\Majesticsub.ini`. It contains window geometry preferences and configured media dependency paths. The application reads user-selected media as input and writes projects only when the user saves.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.2 — Media Engine and libass Rendering
+
+- Added local MKV and MP4 playback and audio controls using libmpv, with a composited Qt scene for video and future interactive overlays.
+- Added FFprobe media inspection, timestamp seeking, and forward and backward frame navigation backed by decoded presentation timestamps.
+- Added external ASS open, reload, visibility, and unload with libass rendering on playback and paused frames.
+- Added schema 3 video and ASS references, missing media relinking, and schema 1 and 2 migration.
+- Added synthetic media integration tests and a reproducible ASS preview script.
+
 ## 0.0.1 — Project Foundation
 
 - Added a dark Windows desktop shell with Visual ASS Editor and Smart Font Finder workspaces.
