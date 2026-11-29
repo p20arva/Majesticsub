@@ -3,7 +3,7 @@
 from fractions import Fraction
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut, QTransform
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
@@ -23,7 +23,13 @@ class VideoCanvas(QGraphicsView):
     video_dropped = Signal(object)
 
     def __init__(self):
+        self.zoom = None
+        self._video_rect = QRectF()
+        self._zoom_update = None
         super().__init__()
+        self._zoom_update = QTimer(self, singleShot=True, interval=0)
+        self._zoom_update.timeout.connect(self._apply_zoom)
+        self._configure_scrollbars()
         self.setScene(QGraphicsScene(self))
         self.setBackgroundBrush(QColor("#10151e"))
         self.setAccessibleName("Video preview")
@@ -33,44 +39,69 @@ class VideoCanvas(QGraphicsView):
         self.image = self.scene().addPixmap(QPixmap())
         self.image.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self.image.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
-        self.zoom = None
 
     def set_frame(self, image, width: int, height: int) -> None:
         self.image.setPixmap(QPixmap.fromImage(image))
         self.image.setTransform(QTransform.fromScale(width / image.width(), height / image.height()))
         bounds = QRectF(0, 0, width, height)
-        if self.sceneRect() != bounds:
+        if self._video_rect != bounds:
+            self._video_rect = bounds
             self.setSceneRect(bounds)
-            self._apply_zoom()
+            self._schedule_zoom()
 
     def clear(self) -> None:
         self.image.setPixmap(QPixmap())
+        self._video_rect = QRectF()
         self.setSceneRect(QRectF())
+        self._schedule_zoom()
 
     def video_point(self, viewport_point) -> QPointF | None:
         """Map a viewport point to square-pixel coordinates on the displayed video."""
         point = self.mapToScene(viewport_point)
-        return point if not self.image.pixmap().isNull() and self.sceneRect().contains(point) else None
+        return point if self._video_rect.contains(point) else None
 
     def set_zoom(self, zoom: float | None) -> None:
-        self.zoom = zoom
-        self._apply_zoom()
+        if self.zoom != zoom:
+            self.zoom = zoom
+            self._configure_scrollbars()
+            self._schedule_zoom()
+
+    def _configure_scrollbars(self) -> None:
+        policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOff if self.zoom is None else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        if self.horizontalScrollBarPolicy() != policy:
+            self.setHorizontalScrollBarPolicy(policy)
+        if self.verticalScrollBarPolicy() != policy:
+            self.setVerticalScrollBarPolicy(policy)
+
+    def _schedule_zoom(self) -> None:
+        # Let Qt settle the viewport before fitting. Multiple resize events share one update.
+        if self._zoom_update is not None and not self._zoom_update.isActive():
+            self._zoom_update.start()
 
     def _apply_zoom(self) -> None:
-        self.resetTransform()
-        policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOff if self.zoom is None else Qt.ScrollBarPolicy.ScrollBarAsNeeded
-        self.setHorizontalScrollBarPolicy(policy)
-        self.setVerticalScrollBarPolicy(policy)
         if self.zoom is None:
-            if not self.sceneRect().isEmpty():
-                self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+            scale = 1.0
+            if not self._video_rect.isEmpty():
+                viewport = self.viewport().rect().adjusted(2, 2, -2, -2)
+                if viewport.isEmpty():
+                    return
+                scale = min(viewport.width() / self._video_rect.width(), viewport.height() / self._video_rect.height())
         else:
             scale = self.zoom / self.viewport().devicePixelRatioF()
-            self.scale(scale, scale)
+        transform = QTransform.fromScale(scale, scale)
+        if self.transform() != transform:
+            self.setTransform(transform)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._apply_zoom()
+        if self.zoom is None:
+            self._schedule_zoom()
+
+    def viewportEvent(self, event) -> bool:
+        handled = super().viewportEvent(event)
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._schedule_zoom()
+        return handled
 
     @staticmethod
     def _drop_path(event) -> Path | None:
@@ -112,6 +143,7 @@ class MediaPreview(QWidget):
         self.ass_path = None
         self.session = None
         self.pending = None
+        self._video_replacement = False
         self._ass_edit = None
         self._ass_unavailable = False
         self._notice = ""
@@ -231,11 +263,17 @@ class MediaPreview(QWidget):
         return row
 
     def choose_video(self) -> None:
+        if self._ass_reference_pending:
+            self._show_error("Wait for the ASS reference change before opening another video.")
+            return
         filename, _ = QFileDialog.getOpenFileName(self, self.video_button.text(), "", "Local video (*.mkv *.mp4)")
         if filename:
             self.open_video(Path(filename))
 
     def choose_ass(self) -> None:
+        if self.pending is not None:
+            self._show_error("Wait for the video to finish opening before changing ASS.")
+            return
         filename, _ = QFileDialog.getOpenFileName(self, self.ass_open.text(), "", "ASS subtitles (*.ass)")
         if filename:
             self.open_ass(Path(filename))
@@ -244,9 +282,21 @@ class MediaPreview(QWidget):
         self._notice = str(error)
         self.refresh()
 
+    @property
+    def _ass_reference_pending(self) -> bool:
+        if self._ass_edit is None:
+            return False
+        action, path = self._ass_edit
+        return action != "reload" and path != self.ass_path
+
+    @property
+    def reference_change_pending(self) -> bool:
+        return (self.pending is not None and self._video_replacement) or self._ass_reference_pending
+
     def open_video(self, path: Path) -> None:
-        self._dispose(self.pending)
-        self.pending = None
+        if self._ass_reference_pending:
+            self._show_error("Wait for the ASS reference change before opening another video.")
+            return
         try:
             target = local_file(path, VIDEO_SUFFIXES)
             deps = Dependencies.discover(
@@ -256,9 +306,12 @@ class MediaPreview(QWidget):
         except (OSError, MediaError) as error:
             self._show_error(f"Video unavailable. {error}")
             return
+        pending, self.pending = self.pending, None
+        self._dispose(pending)
         self._call("set_paused", True)
         self._notice = f"Loading {path.name}…"
         session = Playback(deps, target, self)
+        self._video_replacement = path != self.video_path
         self.pending = session
         session.opened.connect(lambda: self._opened(session, path))
         session.frame.connect(lambda image, w, h: self._frame(session, image, w, h))
@@ -272,12 +325,13 @@ class MediaPreview(QWidget):
         if session is not self.pending:
             return
         previous = self.video_path
-        self._dispose(self.session)
+        old_session = self.session
         self.session, self.pending = session, None
         self.video_path = path
         self._ass_edit = None
         self._queued_time = None
         self._notice = ""
+        self._dispose(old_session)
         self._update_audio()
         self._show_ass(self.ass_visible.isChecked())
         if self.ass_path:
@@ -315,6 +369,9 @@ class MediaPreview(QWidget):
             session.deleteLater()
 
     def close_video(self) -> None:
+        if self._ass_reference_pending:
+            self._show_error("Wait for the ASS reference change before closing the video.")
+            return
         self._stop_players()
         self.video_path = None
         self._notice = ""
@@ -335,9 +392,10 @@ class MediaPreview(QWidget):
     def _stop_players(self) -> None:
         self._seek_timer.stop()
         self._queued_time = self._ass_edit = None
-        self._dispose(self.pending)
-        self._dispose(self.session)
+        pending, session = self.pending, self.session
         self.pending = self.session = None
+        self._dispose(pending)
+        self._dispose(session)
         self.canvas.clear()
 
     def shutdown(self) -> None:
@@ -404,6 +462,9 @@ class MediaPreview(QWidget):
         self.refresh()
 
     def open_ass(self, path: Path) -> None:
+        if self.pending is not None:
+            self._show_error("Wait for the video to finish opening before changing ASS.")
+            return
         if self._ass_edit:
             return
         try:
@@ -422,7 +483,7 @@ class MediaPreview(QWidget):
             self.refresh()
 
     def _active_ass(self, action: str, path=None, source=None) -> None:
-        if self._ass_edit or self.session is None:
+        if self.pending is not None or self._ass_edit or self.session is None:
             return
         if action == "reload":
             try:
@@ -459,6 +520,8 @@ class MediaPreview(QWidget):
         self._call("hide_ass", not visible)
 
     def unload_ass(self) -> None:
+        if self.pending is not None or self._ass_edit:
+            return
         if self.session and self.session.subtitle_id not in (None, "no"):
             self._active_ass("unload")
         else:
@@ -484,12 +547,12 @@ class MediaPreview(QWidget):
         self.play_button.setText("Pause" if session and not session.paused else "Play")
         self.mute.setEnabled(active)
         self.volume.setEnabled(active)
-        self.close_button.setEnabled(bool(session or self.pending or self.video_path))
+        self.close_button.setEnabled(bool(session or self.pending or self.video_path) and not self._ass_reference_pending)
         self.video_button.setText("Locate Video…" if self.video_path and not session else "Open Video…")
         self.ass_open.setText("Locate ASS…" if self.ass_path and not (session and session.subtitle_id not in (None, "no")) else "Open ASS…")
-        self.ass_open.setEnabled(self._ass_edit is None)
+        self.ass_open.setEnabled(self.pending is None and self._ass_edit is None)
         self.ass_reload.setEnabled(bool(active and self.ass_path and session.subtitle_id not in (None, "no") and not self._ass_edit))
-        self.ass_unload.setEnabled(bool(self.ass_path and not self._ass_edit))
+        self.ass_unload.setEnabled(bool(self.ass_path and not self._ass_edit and self.pending is None))
         self.ass_visible.setEnabled(bool(active and session.subtitle_id not in (None, "no")))
         self.timeline_slider.setEnabled(bool(active and session.duration))
         self.time_input.setEnabled(active)

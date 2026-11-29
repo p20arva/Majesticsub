@@ -263,7 +263,7 @@ def test_real_ass_boundaries_reload_and_independent_libass(qt_app, tmp_path, bac
         player.close()
 
 
-def test_real_project_relink_stale_load_and_overlay_click(qt_app, tmp_path, backend):
+def test_real_project_relink_stale_load_and_overlay_click(qt_app, qt_callback_guard, tmp_path, backend):
     deps, ffmpeg = backend
     source = make_video(ffmpeg, tmp_path, "relink movie.mp4", times=list(range(0, 800, 100)))
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -350,7 +350,25 @@ def test_real_project_relink_stale_load_and_overlay_click(qt_app, tmp_path, back
 
         media.mute.setChecked(True)
         media.volume.setValue(25)
-        media._enter_time()
+        rendered = []
+
+        def resize_during_playback(image, *_):
+            if not playing.paused and playing.frame_number is not None:
+                rendered.append((playing.frame_number, image.pixelColor(18, 12)))
+                update = len(rendered)
+                if update <= 4:
+                    window.resize(1030 + update * 43, 665 + update * 30)
+                    canvas.set_zoom((None, .5, 1.0, 1.5)[update - 1])
+
+        playing.frame.connect(resize_during_playback)
+        playing.set_paused(False)
+        wait_for(qt_app, lambda: len({number for number, _ in rendered}) >= 4)
+        playing.set_paused(True)
+        wait_for(qt_app, lambda: playing.player.text("pause") == "yes")
+        assert any(
+            number in (2, 4, 5) and color.red() > 190 and color.green() > 150 and color.blue() < 90
+            for number, color in rendered
+        ), "The ASS rectangle should be rendered on a playing frame during resize"
         assert not window.has_unsaved_changes
     finally:
         media.shutdown()

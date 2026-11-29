@@ -59,9 +59,38 @@ Generate a six-second synthetic demonstration video with the same FFmpeg install
 - Seek using the timeline and timestamp field. Verify canvas-focused Space, Left, Right, Home and End, before and after indexing. Check that rapid timeline changes and new video opens keep the UI responsive.
 - Open the demo ASS. Confirm placement in fit and actual-size modes at two window sizes and at 125% or 150% DPI. Verify playback and paused frames, backward and forward steps, visibility, reload, and unload.
 - Save a project alongside its media, then move the project and its relative media together. Reopen, temporarily move the video and ASS out of place, and reopen again. Verify text and screenshot survive, Locate works, and changes persist only after Save. Check Save As with a destination elsewhere.
-- While a video is indexing, open another video or close the app. Verify the earlier session releases the file. Try malformed media and confirm a failed replacement preserves the previous working video.
+- While a video is indexing, open another video or close the app. Verify the earlier session releases the file. Try Save, Save As, New, Open, and close while a replacement video or ASS reference is still loading. Verify the status bar asks you to retry and the saved project stays intact. After success, retry and verify the new reference. Try malformed media and confirm a failed replacement preserves the previous working video and reference.
 
 See the tested backend, timing limitations and measured sample results in [Media engine](MEDIA_ENGINE.md).
+
+### Resize and pending-reference regression
+
+On Windows 10, the reviewed commit reached the probe's limit of 12 nested resize calls when a shown 1200 × 760 canvas with a 1920 × 1080 scene changed to 50% zoom. The stack repeated `VideoCanvas.resizeEvent`, `_apply_zoom`, and Qt scrollbar policy setters. The resize handler reset the transform and reapplied scrollbar policies while Qt was updating the viewport. The exact interaction that triggered the owner's log remains unknown. A separate probe confirmed that the reviewed Save implementation wrote the previous confirmed video reference while a replacement was in progress.
+
+The canvas tests check that callbacks settle after window and scrollbar changes. They cover all zoom modes, maximizing and restoring, continuing to deliver frames during resize, clearing and reopening, and coordinate mapping. The real playback test also resizes and changes zoom while libmpv renders ASS over playing frames. Python exceptions reported by Qt callbacks, unraisable exceptions, and native override-error diagnostics fail these tests. Their diagnostics remain visible in the test output.
+
+| Qt scaling | Offscreen | Native Windows |
+| --- | --- | --- |
+| 100%, full suite | 95 passed in 18.73 s | 95 passed in 20.33 s |
+| 125%, targeted resize and playback | 3 passed in 2.07 s | 3 passed in 2.77 s |
+| 150%, targeted resize and playback | 3 passed in 2.73 s | 3 passed in 2.68 s |
+
+The full suites retained all 72 existing tests. The targeted runs selected three tests and deselected four. There were no failures or skips. The repeated canvas probe settled at resize depth one at each device pixel ratio on both Qt platforms.
+
+To repeat the resize checks with the media dependencies configured as above, run the following from the repository root.
+
+```powershell
+foreach ($platform in @('offscreen', 'windows')) {
+    $env:QT_QPA_PLATFORM = $platform
+    foreach ($scale in @('1', '1.25', '1.5')) {
+        $env:QT_SCALE_FACTOR = $scale
+        .\scripts\test.cmd tests/test_video_canvas.py tests/test_media_integration.py -k 'video_canvas or overlay_click' -ra
+        if ($LASTEXITCODE -ne 0) { throw "Resize regression failed on $platform at scale $scale" }
+    }
+}
+Remove-Item Env:QT_SCALE_FACTOR, Env:QT_QPA_PLATFORM
+.\scripts\test.cmd tests/test_pending_media.py -ra
+```
 
 ### Development verification
 

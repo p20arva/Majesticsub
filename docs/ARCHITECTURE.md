@@ -35,6 +35,8 @@ All five fields are required. A project with a screenshot uses an object with `p
 
 Video and ASS references are paths or `null`. Save stores paths inside the project's directory tree as relative paths with forward slashes. Other files retain absolute paths. Opening a project resolves relative paths against its directory, including when the target is missing. Save As recomputes relative paths for its own destination. Locate actions replace unresolved references in memory and count as edits. Playback position, volume, and preview settings are session state.
 
+The active project reference changes when its replacement opens successfully. Save, Save As, New, Open, and window close report that a reference change is in progress and ask the user to retry when it succeeds or fails. A failed load preserves the previous reference. Project actions can proceed during background loading of an already saved reference or reload of the same ASS file.
+
 The Qt-free project layer validates UTF-8 JSON, the schema, strict Base64 decoding, PNG header and end markers, and payload and dimension limits. The Qt image codec validates the PNG pixel data before the application applies the new project. A failed read or write leaves the active document in place.
 
 The original decoded image is encoded as PNG on import and retained as immutable bytes. The preview pixmap is scaled independently. Save and Save As write the retained PNG to the JSON file as Base64, with no dependency on the original image path or a sidecar file. The application compares the screenshot with its saved value when the screenshot changes. Text edits and preview resizing reuse that result.

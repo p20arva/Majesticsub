@@ -7,6 +7,8 @@
 - Added external ASS open, reload, visibility, and unload with libass rendering on playback and paused frames.
 - Added schema 3 video and ASS references, missing media relinking, and schema 1 and 2 migration.
 - Added synthetic media integration tests and a reproducible ASS preview script.
+- Stabilized canvas resizing and zoom transitions across Qt scrollbar thresholds.
+- Kept project actions from saving stale media references while a replacement or ASS unload is in progress.
 
 ## 0.0.1 — Project Foundation
 

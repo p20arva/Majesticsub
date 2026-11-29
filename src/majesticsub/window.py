@@ -143,7 +143,15 @@ class MainWindow(QMainWindow):
         self._screenshot_dirty = False
         self._update_title()
 
+    def _project_operation_allowed(self) -> bool:
+        if self.editor.media.reference_change_pending:
+            self.statusBar().showMessage("Media reference change in progress. Wait for it to finish, then retry.", 8000)
+            return False
+        return True
+
     def _confirm_project_change(self) -> bool:
+        if not self._project_operation_allowed():
+            return False
         if not self.has_unsaved_changes:
             return True
         buttons = QMessageBox.StandardButton
@@ -156,7 +164,7 @@ class MainWindow(QMainWindow):
         )
         if choice == buttons.Save:
             return self.save_project()
-        return choice == buttons.Discard
+        return choice == buttons.Discard and self._project_operation_allowed()
 
     def new_project(self) -> None:
         if self._confirm_project_change():
@@ -164,6 +172,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("New project", 4000)
 
     def open_project(self) -> None:
+        if not self._project_operation_allowed():
+            return
         filename, _ = QFileDialog.getOpenFileName(self, "Open Project", "", PROJECT_FILTER)
         if not filename:
             return
@@ -190,6 +200,8 @@ class MainWindow(QMainWindow):
         return self._save_to(self.project_path)
 
     def save_project_as(self) -> bool:
+        if not self._project_operation_allowed():
+            return False
         dialog = QFileDialog(self, "Save Project As", "", PROJECT_FILTER)
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         dialog.setDefaultSuffix(PROJECT_EXTENSION[1:])
@@ -203,6 +215,8 @@ class MainWindow(QMainWindow):
         return self._save_to(path)
 
     def _save_to(self, path: Path) -> bool:
+        if not self._project_operation_allowed():
+            return False
         project = self.current_project
         try:
             save_project(path, replace(
