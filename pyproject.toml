@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "Majesticsub"
+dynamic = ["version"]
+description = "The Visual Typesetting Assistant for Aegisub"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = ["PySide6-Essentials>=6.8,<6.13"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.gui-scripts]
+majesticsub = "majesticsub.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "majesticsub.__version__"}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
