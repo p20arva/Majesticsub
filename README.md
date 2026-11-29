@@ -6,7 +6,7 @@ Majesticsub is a local-first Windows desktop companion to Aegisub. The v0.0.1 fo
 
 ## Install and run on Windows
 
-Install 64-bit Python 3.12 and open PowerShell in the repository. The scripts work from paths with spaces and run under a standard user account.
+v0.0.1 is installed from source in a Python virtual environment. Install 64-bit Python 3.12 and open PowerShell in the repository. The scripts work from paths with spaces and run under a standard user account.
 
 ```powershell
 .\scripts\setup.cmd

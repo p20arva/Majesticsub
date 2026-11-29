@@ -29,13 +29,33 @@ Remove-Item Env:QT_QPA_PLATFORM
 
 The suite checks application startup and version consistency, settings and geometry, atomic saves, and schema 1 migration. Screenshot coverage includes full-resolution pixel and alpha round trips, Save As independence, all three import routes, edit and cancellation behavior, corrupt payloads, and safety limits. Launcher tests exercise unusable default storage, concurrent runs, cleanup after both pass and failure, explicit pytest settings, paths with spaces, and Windows batch exit codes.
 
-## v0.0.1 verification
+## v0.0.1 owner acceptance
 
-- Windows 10 build 19045, Python 3.12.10, PySide6 6.12.0, and pytest 9.2.0. The offscreen and native Windows runs each passed all 24 tests with zero failures and zero skips.
-- Setup, test, and launch scripts ran from an isolated copy with spaces in the path. The launch check opened the native window and closed it using a test timer. Both workspaces and a loaded screenshot preview were inspected at the 960 × 660 minimum size.
-- The owner reported 24 automated tests and 11 manual acceptance checks passed on Windows for commit `bfdc5cc`.
-- After adding screenshot persistence, the offscreen and native Windows runs each passed all 48 tests with zero failures and zero skips. Native manual acceptance of the new persistence workflow is pending.
-- After updating the test launcher, concurrent offscreen and native Windows runs each passed all 55 tests with an unusable default pytest temp path. A separate run from a checkout path containing spaces also passed all 55 tests and confirmed cleanup without creating a repository cache.
+The owner approved v0.0.1 at commit `bc69a2ddd3c4ca327b5aac615fd4bac4c8602324`.
+
+| Owner check | Result |
+| --- | --- |
+| Initial manual acceptance | 11/11 passed |
+| Screenshot persistence acceptance, including automated verification | 12/12 passed |
+| Offscreen regression | 55 passed in 7.48 seconds |
+| Native Windows regression | 55 passed in 8.16 seconds, exit code 0 |
+
+Neither regression run reported failed or skipped tests. Screenshot acceptance covered embedding, transparency, clipboard paste, drag and drop, reopening after the source file was removed, Save As, Clear, unsaved changes, and schema 1 compatibility.
+
+The owner used `scripts\test.cmd -ra` with its default storage settings. The post-run inspection found only the pre-existing `pytest-screenshot-offscreen` and `pytest-screenshot-windows` directories. No new per-invocation directories remained.
+
+The owner observed six `QFileSystemWatcher` access-denied warnings after the successful offscreen test summary. They did not recur in the owner's native Windows run. Their cause remains unconfirmed.
+
+## v0.0.1 release regression
+
+The release reruns used Windows 10 build 19045, Python 3.12.10, PySide6 6.12.0, and pytest 9.2.0.
+
+| Qt mode | Passed | Failed | Skipped | Time | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Offscreen | 55 | 0 | 0 | 8.67 s | 0 |
+| Native Windows | 55 | 0 | 0 | 10.15 s | 0 |
+
+The release reruns did not emit the reported watcher warnings. Only the two pre-existing pytest directories remained after both runs ended. Earlier launcher checks also passed with an unusable default pytest temp path and from a checkout path containing spaces.
 
 ## Windows acceptance checklist
 

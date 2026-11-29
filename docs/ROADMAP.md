@@ -15,4 +15,4 @@
 | 0.9.0 | Release Candidate |
 | 1.0.0 | Stable Release |
 
-Document amendments and obtain owner approval before changing the roadmap. Complete Windows local acceptance for v0.0.1 before tagging or releasing it.
+Document amendments and obtain owner approval before changing the roadmap. [v0.0.1 owner acceptance](TESTING.md#v001-owner-acceptance)
