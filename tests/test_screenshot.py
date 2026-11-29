@@ -1,8 +1,14 @@
 import pytest
 from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
-from PySide6.QtGui import QDropEvent, QImage
+from PySide6.QtGui import QColor, QDropEvent, QImage
 
-from majesticsub.screenshot import ScreenshotError, read_screenshot, screenshot_from_mime
+from majesticsub.screenshot import (
+    ScreenshotError,
+    decode_screenshot,
+    encode_screenshot,
+    read_screenshot,
+    screenshot_from_mime,
+)
 from majesticsub.workspaces import FontFinder
 
 
@@ -32,6 +38,42 @@ def test_clipboard_screenshot(sample_image):
     clipboard_data.setImageData(sample_image)
     image, _ = screenshot_from_mime(clipboard_data)
     assert image.size() == sample_image.size()
+
+
+@pytest.mark.parametrize(
+    "pixel_format",
+    [
+        QImage.Format.Format_RGBA8888,
+        QImage.Format.Format_RGBA8888_Premultiplied,
+        QImage.Format.Format_RGBA64,
+        QImage.Format.Format_RGB30,
+    ],
+)
+def test_png_round_trip_preserves_decoded_pixels(pixel_format):
+    original = QImage(3, 1, pixel_format)
+    original.setPixelColor(0, 0, QColor.fromRgba64(12603, 36839, 34770, 23121))
+    original.setPixelColor(1, 0, QColor.fromRgba64(19283, 33739, 14363, 0))
+    original.setPixelColor(2, 0, QColor.fromRgba64(49120, 23456, 10003, 65535))
+    restored = decode_screenshot(encode_screenshot(original, "sample"))
+
+    assert restored.size() == original.size()
+    for column in range(original.width()):
+        actual = restored.pixelColor(column, 0).rgba64()
+        expected = original.pixelColor(column, 0).rgba64()
+        assert (actual.red(), actual.green(), actual.blue(), actual.alpha()) == (
+            expected.red(), expected.green(), expected.blue(), expected.alpha()
+        )
+
+
+def test_oversized_import(tmp_path):
+    original = QImage(8193, 1, QImage.Format.Format_ARGB32)
+    original.fill(0)
+    path = tmp_path / "wide.png"
+    assert original.save(str(path))
+    with pytest.raises(ScreenshotError, match="pixels"):
+        read_screenshot(path)
+    with pytest.raises(ScreenshotError, match="pixels"):
+        encode_screenshot(original, "Wide clipboard image")
 
 
 def test_workspace_previews_a_dropped_file(qt_app, tmp_path, sample_image):

@@ -28,8 +28,10 @@ Use `py -3.12 -m venv .venv` for the first command if you launch Python through 
 ## Using the foundation
 
 1. Switch to **Smart Font Finder** and select **Open Image**, **Paste Image**, or drop one local image file on the preview. Use `Ctrl+Shift+V` to paste an image while the workspace is active.
-2. Enter your text under **Translated text**. Use **File → Save Project** to store it in a `.msub` file. Screenshot previews stay in memory for the current project session.
+2. Enter your text under **Translated text**. Use **File → Save Project** to store both the text and the full-resolution screenshot in a self-contained `.msub` file. **Clear** removes the screenshot from the active project. Save to apply the removal to the file.
 3. Use **Tools → Settings** to control whether the window size and position are restored across launches.
+
+Schema 1 projects open with an empty screenshot area and upgrade to schema 2 on the next save. [Project format and image limits](docs/ARCHITECTURE.md#project-format)
 
 The Visual ASS Editor tools and playback controls are disabled. Font matching, analysis, ASS generation, media playback, and Aegisub integration are planned.
 

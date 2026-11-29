@@ -22,7 +22,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .screenshot import ScreenshotError, read_screenshot, screenshot_from_mime, supports_screenshot
+from .project import Screenshot
+from .screenshot import (
+    ScreenshotError,
+    encode_screenshot,
+    read_screenshot,
+    screenshot_from_mime,
+    supports_screenshot,
+)
 
 TOOLS = (
     "Select", "Move", "Rotate", "Tilt", "Scale", "Pivot", "Text", "Rectangle",
@@ -162,6 +169,9 @@ class ScreenshotPreview(QLabel):
 
 
 class FontFinder(QWidget):
+    screenshot: Screenshot | None
+    screenshot_changed = Signal()
+
     def __init__(self) -> None:
         super().__init__()
         choose = QPushButton("Open Image…")
@@ -222,7 +232,7 @@ class FontFinder(QWidget):
 
     def load_screenshot(self, path: Path) -> None:
         try:
-            self.show_screenshot(read_screenshot(path), path.name)
+            self._import_screenshot(read_screenshot(path), path.name)
         except (ScreenshotError, OSError) as error:
             QMessageBox.warning(self, "Screenshot Unavailable", str(error))
 
@@ -231,16 +241,24 @@ class FontFinder(QWidget):
 
     def load_mime(self, data: QMimeData | None) -> None:
         try:
-            self.show_screenshot(*screenshot_from_mime(data))
+            self._import_screenshot(*screenshot_from_mime(data))
         except (ScreenshotError, OSError) as error:
             QMessageBox.warning(self, "Screenshot Unavailable", str(error))
 
-    def show_screenshot(self, image: QImage, label: str) -> None:
+    def _import_screenshot(self, image: QImage, label: str) -> None:
+        self.show_screenshot(encode_screenshot(image, label), image)
+
+    def show_screenshot(self, screenshot: Screenshot, image: QImage) -> None:
+        self.screenshot = screenshot
         self.preview.set_image(image)
+        label = screenshot.label or "Screenshot"
         self.image_details.setText(f"{label}  ·  {image.width()} × {image.height()} px")
         self.clear_button.setEnabled(True)
+        self.screenshot_changed.emit()
 
     def clear_screenshot(self) -> None:
+        self.screenshot = None
         self.preview.set_image(QImage())
-        self.image_details.setText("Screenshot previews are kept for this project session.")
+        self.image_details.setText("Screenshots are embedded when you save the project.")
         self.clear_button.setEnabled(False)
+        self.screenshot_changed.emit()

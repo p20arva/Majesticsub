@@ -41,5 +41,6 @@ The `.msub` project format will preserve objects, layers, keyframes, animation c
 - Extensible editor layout with tools, preview, properties, layers, timeline, and playback controls. Planned actions are labelled or disabled.
 - Smart Font Finder layout with working local screenshot input and a translated text field. Recommendations, detected properties, and ASS tags are marked as planned.
 - Versioned JSON projects with New, Open, Save, Save As, unsaved-change confirmation, friendly errors, and atomic saving where supported.
+- Self-contained projects with the original decoded screenshot stored as lossless PNG. Screenshot additions, removals, and replacements count as edits. Schema 1 projects open without a screenshot and upgrade on save.
 - Per-user settings and Windows scripts for setup, launch, and testing. Document local acceptance checks and any environment-specific test gaps.
 - Develop on a feature branch and open a draft pull request where available. The owner completes local acceptance before tagging or release.

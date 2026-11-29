@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSignalBlocker
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .project import PROJECT_EXTENSION, Project, ProjectError, load_project, save_project
+from .screenshot import ScreenshotError, decode_screenshot
 from .settings import remembers_window_geometry, store_window_geometry, window_geometry
 from .workspaces import FontFinder, VisualEditor
 
@@ -30,6 +31,7 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.project_path: Path | None = None
         self.saved_project = Project()
+        self._screenshot_dirty = False
         self.resize(1220, 780)
         self.setMinimumSize(960, 660)
         geometry = window_geometry(settings)
@@ -43,18 +45,26 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.font_finder, "Smart Font Finder")
         self.setCentralWidget(self.tabs)
         self.font_finder.translated_text.textChanged.connect(self._update_title)
+        self.font_finder.screenshot_changed.connect(self._update_screenshot_dirty)
         self._create_menus()
         self._update_title()
         self.statusBar().showMessage("Ready")
 
+    def _translated_text(self) -> str:
+        document = self.font_finder.translated_text.document()
+        return document.toRawText().replace("\u2029", "\n")
+
     @property
     def current_project(self) -> Project:
-        document = self.font_finder.translated_text.document()
-        return Project(translated_text=document.toRawText().replace("\u2029", "\n"))
+        return Project(self._translated_text(), self.font_finder.screenshot)
 
     @property
     def has_unsaved_changes(self) -> bool:
-        return self.current_project != self.saved_project
+        return self._screenshot_dirty or self._translated_text() != self.saved_project.translated_text
+
+    def _update_screenshot_dirty(self) -> None:
+        self._screenshot_dirty = self.font_finder.screenshot != self.saved_project.screenshot
+        self._update_title()
 
     def _update_title(self) -> None:
         title = APP_TITLE
@@ -94,12 +104,16 @@ class MainWindow(QMainWindow):
         help_menu = self.menuBar().addMenu("&Help")
         help_menu.addAction("&About Majesticsub", self.show_about)
 
-    def _set_project(self, project: Project, path: Path | None) -> None:
+    def _set_project(self, project: Project, path: Path | None, image: QImage | None = None) -> None:
         self.project_path = path
-        with QSignalBlocker(self.font_finder.translated_text):
+        with QSignalBlocker(self.font_finder.translated_text), QSignalBlocker(self.font_finder):
             self.font_finder.translated_text.setPlainText(project.translated_text)
+            if project.screenshot is not None and image is not None:
+                self.font_finder.show_screenshot(project.screenshot, image)
+            else:
+                self.font_finder.clear_screenshot()
         self.saved_project = self.current_project
-        self.font_finder.clear_screenshot()
+        self._screenshot_dirty = False
         self._update_title()
 
     def _confirm_project_change(self) -> bool:
@@ -123,20 +137,24 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("New project", 4000)
 
     def open_project(self) -> None:
-        if not self._confirm_project_change():
-            return
         filename, _ = QFileDialog.getOpenFileName(self, "Open Project", "", PROJECT_FILTER)
         if not filename:
             return
-        path = Path(filename)
+        path = Path(filename).absolute()
         try:
             if path.suffix.lower() != PROJECT_EXTENSION:
                 raise ProjectError(f"Choose a {PROJECT_EXTENSION} project.")
             project = load_project(path)
-        except (OSError, ProjectError) as error:
+            image = decode_screenshot(project.screenshot) if project.screenshot is not None else None
+        except (OSError, ProjectError, ScreenshotError) as error:
             QMessageBox.warning(self, "Could Not Open Project", str(error))
             return
-        self._set_project(project, path.absolute())
+        previous_save = self.saved_project
+        if not self._confirm_project_change():
+            return
+        # Saving while reopening the same path already leaves the latest version active.
+        if self.saved_project is previous_save or path != self.project_path:
+            self._set_project(project, path, image)
         self.statusBar().showMessage("Project opened", 4000)
 
     def save_project(self) -> bool:
@@ -161,11 +179,12 @@ class MainWindow(QMainWindow):
         project = self.current_project
         try:
             save_project(path, project)
-        except (OSError, UnicodeError) as error:
+        except (OSError, UnicodeError, ProjectError) as error:
             QMessageBox.warning(self, "Could Not Save Project", str(error))
             return False
         self.project_path = path
         self.saved_project = project
+        self._screenshot_dirty = False
         self._update_title()
         self.statusBar().showMessage("Project saved", 4000)
         return True

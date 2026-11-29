@@ -4,6 +4,7 @@
 
 - Added a dark Windows desktop shell with Visual ASS Editor and Smart Font Finder workspaces.
 - Added local file, clipboard, and drag-and-drop screenshot previews.
-- Added versioned `.msub` projects with translated text, unsaved-change prompts, schema validation, and atomic replacement on save.
+- Added versioned `.msub` projects with translated text, embedded lossless PNG screenshots, unsaved-change prompts, schema validation, and atomic replacement on save.
+- Added schema 2 with support for opening schema 1 and upgrading it on save.
 - Added per-user settings and window geometry persistence.
 - Added Python packaging, Windows development scripts, automated tests, and foundation documentation.
