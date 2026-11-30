@@ -31,6 +31,8 @@ The suite checks application startup and version consistency, settings and geome
 
 ## v0.0.2 media acceptance
 
+The owner reported all 95 tests passing on Windows 11 in offscreen and native Qt, including targeted 125% and 150% runs, at the previously reviewed commit `c8db5df`. The resize fix passed 10/10 manual checks. The original media checklist passed 28/31. Keyboard shortcuts, ASS timing during play and pause, and ASS timing after seeking and stepping still require owner retesting. The owner reported nine `QFileSystemWatcher` access-denied messages after the successful offscreen summary. The native run did not report them. Their cause remains unknown.
+
 Media unit and Qt state tests exercise FFprobe metadata, source time bases, CFR and VFR index behavior, missing and duplicate timestamps, boundaries, rounding, project migration, dirty state, and relinking without native dependencies. The optional integration tests start a real configured libmpv DLL and FFprobe. They generate color-marked video with FFmpeg, verify decoded pixels before and after seeks, and exercise real libass, external subtitle controls, frame navigation, resize, scene input, source file release, and stale session cancellation. The pytest launcher uses the same isolated storage for both test sets.
 
 Set the DLL path in the environment for the real media tests. Use FFmpeg on PATH or an absolute `MAJESTICSUB_TEST_FFMPEG` path. The integration tests skip with a stated reason when Windows, the explicit libmpv setting, or the relevant FFmpeg capability is unavailable. Test audio uses libmpv's null sink for deterministic playback.
@@ -56,10 +58,12 @@ Generate a six-second synthetic demonstration video with the same FFmpeg install
 
 - On Windows 10 and Windows 11, verify version 0.0.2, both workspaces, screenshot import, and an older schema 1 or 2 project. Confirm Smart Font Finder and Save remain usable with an absent media dependency.
 - Use the native dialog and Explorer drop to open a local H.264 MP4 and H.265 MKV. Verify metadata, audible playback, A/V alignment, pause, mute, and volume. Include one VFR sample and check the time display and frame number.
-- Seek using the timeline and timestamp field. Verify canvas-focused Space, Left, Right, Home and End, before and after indexing. Check that rapid timeline changes and new video opens keep the UI responsive.
-- Open the demo ASS. Confirm placement in fit and actual-size modes at two window sizes and at 125% or 150% DPI. Verify playback and paused frames, backward and forward steps, visibility, reload, and unload.
+- Seek using the timeline and timestamp field. After interacting with a playback button or the timeline, verify **[**, **]**, Left, Right, Space, Home, and End. Try several discrete steps while a seek is settling. Confirm arrows and brackets still edit the timestamp field normally and that media keys are inactive in Smart Font Finder and modal dialogs. Test brackets with the keyboard layouts used for editing.
+- Verify the zoom menu order is Fit to window, 50%, Actual size (100%), 150%, and 200%. Check aspect, placement, and resize behavior at two window sizes and at 125% and 150% DPI.
+- Open the owner's video and ASS in Majesticsub and in Aegisub. Confirm the interval before the first event is empty and check the first event's authored start and end. Repeat during play, pause and resume, forward and backward seek, previous and next frame, reload, unload and reopen, and project reopen with the stored index. Check a clip whose audio starts earlier than video if one is available.
 - Save a project alongside its media, then move the project and its relative media together. Reopen, temporarily move the video and ASS out of place, and reopen again. Verify text and screenshot survive, Locate works, and changes persist only after Save. Check Save As with a destination elsewhere.
 - While a video is indexing, open another video or close the app. Verify the earlier session releases the file. Try Save, Save As, New, Open, and close while a replacement video or ASS reference is still loading. Verify the status bar asks you to retry and the saved project stays intact. After success, retry and verify the new reference. Try malformed media and confirm a failed replacement preserves the previous working video and reference.
+- Open a full episode and record when the first frame appears and how long indexing takes. Save during indexing and confirm the status identifies an absent validated index. Wait for the index to complete, save again, and reopen. Confirm the status reports reuse. Repeat with a renamed or copied video, and then with a different video relinked in its place. Check Save As and missing-media recovery.
 
 See the tested backend, timing limitations and measured sample results in [Media engine](MEDIA_ENGINE.md).
 
@@ -75,7 +79,7 @@ The canvas tests check that callbacks settle after window and scrollbar changes.
 | 125%, targeted resize and playback | 3 passed in 2.07 s | 3 passed in 2.77 s |
 | 150%, targeted resize and playback | 3 passed in 2.73 s | 3 passed in 2.68 s |
 
-The full suites retained all 72 existing tests. The targeted runs selected three tests and deselected four. There were no failures or skips. The repeated canvas probe settled at resize depth one at each device pixel ratio on both Qt platforms.
+The full suites at that reviewed commit retained all 72 existing tests. The targeted runs selected three tests and deselected four. There were no failures or skips. The repeated canvas probe settled at resize depth one at each device pixel ratio on both Qt platforms.
 
 To repeat the resize checks with the media dependencies configured as above, run the following from the repository root.
 
@@ -94,6 +98,40 @@ Remove-Item Env:QT_SCALE_FACTOR, Env:QT_QPA_PLATFORM
 
 ### Development verification
 
+The updated suite retained all 95 prior tests and added 24. Each full run with the configured backend passed all ten real-media integration cases. No Qt callback errors or watcher access-denied warnings appeared in the runs below.
+
+| Windows 10 run | Offscreen Qt | Native Windows Qt |
+| --- | --- | --- |
+| Full suite at 100% | 119 passed in 31.21 s | 119 passed in 33.80 s |
+| Targeted resize, playback, and keys at 100% | 4 passed in 3.07 s | 4 passed in 3.56 s |
+| Targeted at 125% | 4 passed in 3.04 s | 4 passed in 3.63 s |
+| Targeted at 150% | 4 passed in 3.19 s | 4 passed in 3.49 s |
+| Without configured media dependencies | 109 passed, 10 real-media skips in 14.31 s | — |
+
+For the final owner-acceptance follow-up, use the media paths from setup above. Run from the repository root.
+
+```powershell
+foreach ($platform in @('offscreen', 'windows')) {
+    $env:QT_QPA_PLATFORM = $platform
+    $env:QT_SCALE_FACTOR = '1'
+    .\scripts\test.cmd -ra --tb=short
+    if ($LASTEXITCODE -ne 0) { throw "Full test run failed on $platform" }
+    foreach ($scale in @('1', '1.25', '1.5')) {
+        $env:QT_SCALE_FACTOR = $scale
+        .\scripts\test.cmd tests/test_video_canvas.py tests/test_media_integration.py -k 'video_canvas or overlay_click or keyboard_shortcuts' -ra --tb=short
+        if ($LASTEXITCODE -ne 0) { throw "Targeted run failed on $platform at scale $scale" }
+    }
+}
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:QT_SCALE_FACTOR = '1'
+Remove-Item Env:MAJESTICSUB_LIBMPV, Env:MAJESTICSUB_FFPROBE, Env:MAJESTICSUB_TEST_FFMPEG
+.\scripts\test.cmd -ra --tb=short
+```
+
+The real suite checks decoded pixels and timestamps, project Save and Save As, and confirms that a saved index skips decoded indexing after reopen or relocation. A same-path replacement and corrupt cache trigger a fresh job. The timing fixture reproduces a subtitle visibility mismatch at authored 5.00 seconds on the reviewed code with audio starting two seconds before video. Independent FFmpeg/libass comparisons use the first decoded video frame as time zero, using `setpts=PTS-STARTPTS,ass=timing.ass`. Coverage includes zero, five-second, and 30.05-second first events, gaps, overlapping and animated events, offset MP4, and VFR MKV with negative audio pre-roll. A synthetic Matroska attempt with negative displayed video timestamps produced frames without PTS on FFprobe 7.1.1, so negative video ticks are verified at the index layer only. The owner's media, physical keyboard layouts, and the Aegisub desktop comparison remain for retesting.
+
+#### Earlier media-engine development results
+
 | Windows 10 run | Passed | Failed | Skipped | Time |
 | --- | ---: | ---: | ---: | ---: |
 | Offscreen Qt with the configured backend | 72 | 0 | 0 | 15.52 s |
@@ -101,7 +139,7 @@ Remove-Item Env:QT_SCALE_FACTOR, Env:QT_QPA_PLATFORM
 | Offscreen Qt with no DLL configured | 67 | 0 | 5 | 8.97 s |
 | Native Qt at 150% scaling, targeted placement and overlay test | 1 | 0 | 0 | 2.00 s |
 
-All 55 foundation regressions ran in the full suites. The five skips in the dependency-free run were the real media integration cases. The DPI run selected only the placement and overlay case. Functional acceptance on Windows 11 and audible A/V alignment on the owner's speakers remain open.
+All 55 foundation regressions ran in these earlier full suites. The five skips were real media integration cases. The earlier DPI run selected the placement and overlay case.
 
 ## v0.0.1 owner acceptance
 

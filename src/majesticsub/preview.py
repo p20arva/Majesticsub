@@ -1,13 +1,15 @@
 """Qt scene compositing and controls for local video and ASS preview."""
 
+from collections import deque
 from fractions import Fraction
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut, QTransform
+from PySide6.QtGui import QColor, QPixmap, QTransform
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QLineEdit,
-    QMenu, QPlainTextEdit, QPushButton, QSlider, QStackedLayout, QToolButton, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QComboBox, QFileDialog, QGraphicsScene, QGraphicsView,
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QSlider, QStackedLayout,
+    QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .media import (
@@ -141,6 +143,8 @@ class MediaPreview(QWidget):
         self.settings = settings
         self.video_path = None
         self.ass_path = None
+        self.persisted_index = None
+        self._unavailable_index = None
         self.session = None
         self.pending = None
         self._video_replacement = False
@@ -148,6 +152,9 @@ class MediaPreview(QWidget):
         self._ass_unavailable = False
         self._notice = ""
         self._queued_time = None
+        self._steps = deque()
+        self._step_timer = QTimer(self, singleShot=True, interval=0)
+        self._step_timer.timeout.connect(self._flush_steps)
         self._last_info = ""
         self._seek_timer = QTimer(self, singleShot=True, interval=100)
         self._seek_timer.timeout.connect(self._flush_seek)
@@ -179,7 +186,7 @@ class MediaPreview(QWidget):
         ass_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         zoom = QComboBox()
         zoom.setAccessibleName("Video preview zoom")
-        for label, scale in (("Fit to window", None), ("Actual size", 1.0), ("50%", .5), ("150%", 1.5), ("200%", 2.0)):
+        for label, scale in (("Fit to window", None), ("50%", .5), ("Actual size (100%)", 1.0), ("150%", 1.5), ("200%", 2.0)):
             zoom.addItem(label, scale)
         zoom.currentIndexChanged.connect(lambda index: self.canvas.set_zoom(zoom.itemData(index)))
         toolbar = self._row(self.video_button, self.close_button, ass_button, zoom)
@@ -190,6 +197,11 @@ class MediaPreview(QWidget):
         self.play_button = self._button("Play", self._toggle_play)
         self.next = self._button("›", lambda: self._step(1), "Next frame")
         self.last = self._button("›|", lambda: self._step("last"), "Go to last frame")
+        self.first.setToolTip("First frame (Home)")
+        self.previous.setToolTip("Previous frame ([ or Left)")
+        self.play_button.setToolTip("Play/Pause (Space)")
+        self.next.setToolTip("Next frame (] or Right)")
+        self.last.setToolTip("Last frame (End)")
         self.volume = QSlider(Qt.Orientation.Horizontal, minimum=0, maximum=100, value=100)
         self.volume.setAccessibleName("Playback volume")
         self.volume.setFixedWidth(86)
@@ -234,15 +246,49 @@ class MediaPreview(QWidget):
         self.metadata = QPlainTextEdit(readOnly=True)
         self.metadata.setAccessibleName("Media information")
         self.metadata.setMinimumHeight(92)
-        for key, callback in (
-            ("Space", self._toggle_play), ("Left", lambda: self._step(-1)),
-            ("Right", lambda: self._step(1)), ("Home", lambda: self._step("first")),
-            ("End", lambda: self._step("last")),
-        ):
-            shortcut = QShortcut(QKeySequence(key), self.canvas)
-            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
-            shortcut.activated.connect(callback)
+        QApplication.instance().installEventFilter(self)
         self.refresh()
+
+    def eventFilter(self, watched, event) -> bool:
+        kind = event.type()
+        if kind not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return super().eventFilter(watched, event)
+        focus = QApplication.focusWidget()
+        if (
+            not self.isVisible() or not self.session or self.pending is not None
+            or not isinstance(watched, QWidget) or watched is not focus
+            or not (self.isAncestorOf(focus) or self.timeline.isAncestorOf(focus))
+            or QApplication.activeModalWidget()
+            or QApplication.activePopupWidget()
+        ):
+            return super().eventFilter(watched, event)
+        key = event.key()
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        direction = {"[": -1, "]": 1}.get(event.text())
+        if direction is None and modifiers == Qt.KeyboardModifier.NoModifier:
+            direction = {
+                Qt.Key.Key_BracketLeft: -1, Qt.Key.Key_BracketRight: 1,
+                Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1,
+                Qt.Key.Key_Home: "first", Qt.Key.Key_End: "last", Qt.Key.Key_Space: "play",
+            }.get(key)
+        control = focus
+        # The editor mounts the timeline in a separate pane.
+        while direction is not None and control is not self and control is not self.timeline:
+            if isinstance(control, (QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox, QComboBox)):
+                direction = None
+            elif control is self.volume and key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
+                direction = None
+            control = control.parentWidget()
+        if direction is None:
+            return super().eventFilter(watched, event)
+        event.accept()
+        if kind == QEvent.Type.KeyPress:
+            if direction == "play":
+                if not event.isAutoRepeat():
+                    self._toggle_play()
+            elif not event.isAutoRepeat() or not (self.session.seeking or self._steps):
+                self._step(direction)
+        return True
 
     @staticmethod
     def _button(text, callback, accessible=None):
@@ -293,6 +339,10 @@ class MediaPreview(QWidget):
     def reference_change_pending(self) -> bool:
         return (self.pending is not None and self._video_replacement) or self._ass_reference_pending
 
+    @property
+    def frame_index(self):
+        return self.session.index_for_save if self.session else self._unavailable_index
+
     def open_video(self, path: Path) -> None:
         if self._ass_reference_pending:
             self._show_error("Wait for the ASS reference change before opening another video.")
@@ -311,7 +361,9 @@ class MediaPreview(QWidget):
         self._call("set_paused", True)
         self._notice = f"Loading {path.name}…"
         session = Playback(deps, target, self)
+        session.candidate_index = self.frame_index
         self._video_replacement = path != self.video_path
+        self._steps.clear()
         self.pending = session
         session.opened.connect(lambda: self._opened(session, path))
         session.frame.connect(lambda image, w, h: self._frame(session, image, w, h))
@@ -328,6 +380,7 @@ class MediaPreview(QWidget):
         old_session = self.session
         self.session, self.pending = session, None
         self.video_path = path
+        self._unavailable_index = None
         self._ass_edit = None
         self._queued_time = None
         self._notice = ""
@@ -348,6 +401,8 @@ class MediaPreview(QWidget):
     def _changed(self, session) -> None:
         if session is self.session:
             self.refresh()
+            if self._steps and not session.seeking and not self._step_timer.isActive():
+                self._step_timer.start()
 
     def _failed(self, session, message) -> None:
         if session is self.pending:
@@ -374,13 +429,15 @@ class MediaPreview(QWidget):
             return
         self._stop_players()
         self.video_path = None
+        self._unavailable_index = None
         self._notice = ""
         self.references_changed.emit()
         self.refresh()
 
-    def set_references(self, video: Path | None, ass: Path | None) -> None:
+    def set_references(self, video: Path | None, ass: Path | None, frame_index=None) -> None:
         self._stop_players()
         self.video_path, self.ass_path = video, ass
+        self.persisted_index = self._unavailable_index = frame_index
         self._notice = ""
         self._ass_unavailable = False
         if ass:
@@ -391,6 +448,8 @@ class MediaPreview(QWidget):
 
     def _stop_players(self) -> None:
         self._seek_timer.stop()
+        self._step_timer.stop()
+        self._steps.clear()
         self._queued_time = self._ass_edit = None
         pending, session = self.pending, self.session
         self.pending = self.session = None
@@ -417,8 +476,30 @@ class MediaPreview(QWidget):
 
     def _step(self, direction) -> None:
         session = self.session
-        if not session or self.pending or session.seeking or session.index.problem or not session.index.pts:
+        if not session or self.pending or session.index.problem or not session.index.pts:
             return
+        if session.seeking or self._steps:
+            if len(self._steps) < 16:
+                self._steps.append(direction)
+            else:
+                self._show_error("Frame step queue is full. Wait for the current seeks.")
+            return
+        self._step_now(direction)
+
+    def _flush_steps(self) -> None:
+        session = self.session
+        if not session or self.pending or session.seek_message or session.index.problem:
+            self._steps.clear()
+            return
+        if session.seeking:
+            return
+        if self._steps:
+            self._step_now(self._steps.popleft())
+            if self._steps and not session.seeking:
+                self._step_timer.start()
+
+    def _step_now(self, direction) -> None:
+        session = self.session
         frame = session.frame_number
         if direction == "first":
             target = 0
@@ -430,7 +511,8 @@ class MediaPreview(QWidget):
             return
         self._notice = ""
         self._call("set_paused", True)
-        self._call("seek_frame", target)
+        if 0 <= target < len(session.index.pts):
+            self._call("seek_frame", target)
 
     def _enter_time(self) -> None:
         try:
@@ -572,10 +654,9 @@ class MediaPreview(QWidget):
             with QSignalBlocker(self.timeline_slider):
                 self.timeline_slider.setValue(0)
         self.empty.setVisible(self.canvas.image.pixmap().isNull())
-        self.status.setText(self._notice or (
-            (session.seek_message or ("Seeking…" if session.seeking else "") or session.index.problem or
-             (f"Indexing frames · {len(session.index.pts):,}" if not session.index.complete else "")) if session else ""
-        ))
+        notice = self._notice or ((session.seek_message or ("Seeking…" if session.seeking else "")) if session else "")
+        index_status = session.index_status(self.persisted_index) if session else ""
+        self.status.setText("\n".join(filter(None, (notice, index_status))))
         info = self._metadata_text()
         if info != self._last_info:
             self.metadata.setPlainText(info)

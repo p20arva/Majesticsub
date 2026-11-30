@@ -35,7 +35,7 @@ $env:MAJESTICSUB_FFPROBE = 'C:\Media Tools\ffmpeg\bin\ffprobe.exe'
 .\scripts\run.cmd
 ```
 
-In **Visual ASS Editor**, open or drop a local MKV or MP4. Use the timeline to seek, the canvas shortcuts to step, and the **ASS** menu to open or toggle a subtitle file. Projects store references to video and ASS. Configure paths and verify playback using the documented backend and synthetic demo. [Media setup, formats, and accuracy](docs/MEDIA_ENGINE.md) · [Demo ASS](examples/media-preview.ass)
+In **Visual ASS Editor**, open or drop a local MKV or MP4. Use the timeline to seek, **[** or **Left Arrow** for the previous frame, **]** or **Right Arrow** for the next frame, **Space** for play or pause, and **Home** or **End** for the first or last frame. The shortcuts work from the canvas, playback buttons, and timeline. Use the **ASS** menu to open or toggle a subtitle file. [Media setup, formats, and accuracy](docs/MEDIA_ENGINE.md) · [Demo ASS](examples/media-preview.ass)
 
 ## Smart Font Finder and projects
 
@@ -43,7 +43,7 @@ In **Visual ASS Editor**, open or drop a local MKV or MP4. Use the timeline to s
 2. Enter your text under **Translated text**. Use **File → Save Project** to store both the text and the full-resolution screenshot in a self-contained `.msub` file. **Clear** removes the screenshot from the active project. Save to apply the removal to the file.
 3. Use **Tools → Settings** to control whether the window size and position are restored across launches.
 
-Schema 1 and 2 projects upgrade to schema 3 on the next save. The screenshot and translated text remain editable even if a referenced file is unavailable. [Project format and image limits](docs/ARCHITECTURE.md#project-format)
+Schema 1, 2, and 3 projects upgrade to schema 4 on the next save. Save embeds a completed, validated frame index with the video and ASS references. Opening a saved index verifies the video in the background while playback becomes available. The screenshot and translated text remain editable if a referenced file is missing. [Project format and cache limits](docs/ARCHITECTURE.md#project-format)
 
 The scene editing tools are disabled. Font matching, analysis, ASS generation, and Aegisub integration are planned.
 

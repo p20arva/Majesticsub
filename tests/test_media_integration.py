@@ -1,5 +1,6 @@
 """Real Windows libmpv, FFprobe, and independent FFmpeg/libass verification."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -12,7 +13,7 @@ import pytest
 from PySide6.QtCore import QMimeData, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QGraphicsRectItem
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QGraphicsRectItem
 
 from majesticsub.media import Dependencies
 from majesticsub.playback import Playback
@@ -190,6 +191,118 @@ def changed_bounds(before, after):
         xs, ys = zip(*points)
         return min(xs), min(ys), max(xs), max(ys)
     return None
+
+
+@pytest.mark.parametrize(("name", "video_shift", "first_start", "vfr"), [
+    ("audio leads.mp4", 2, 5, False),
+    ("all shifted.mp4", 0, 0, False),
+    ("long gap.mkv", 0, 30.05, True),
+])
+def test_ass_uses_first_video_frame_as_origin(qt_app, qt_callback_guard, tmp_path, backend,
+                                              name, video_shift, first_start, vfr):
+    deps, ffmpeg = backend
+    source = tmp_path / name
+    length = int(first_start) + 4
+    args = ["-f", "lavfi", "-i", f"color=s={WIDTH}x{HEIGHT}:r=10:d={length}",
+            "-f", "lavfi", "-i", f"sine=duration={length+video_shift}",
+            "-c:a", "libopus" if vfr else "aac"]
+    if vfr:
+        args += ["-vf", "setpts=N+floor(N/5)", "-fps_mode", "vfr"]
+    elif video_shift:
+        args += ["-vf", f"setpts=PTS+{video_shift}/TB", "-fps_mode", "passthrough"]
+    else:
+        args += ["-output_ts_offset", "2.5"]
+    ffmpeg_run(ffmpeg, [*args, "-c:v", "libx264", "-threads", "2", str(source)], cwd=tmp_path)
+    ass = tmp_path / "timing.ass"
+    header = DEMO_ASS.read_text(encoding="utf-8").split("Dialogue:")[0]
+
+    def stamp(seconds):
+        return f"0:{int(seconds)//60:02}:{seconds%60:05.2f}"
+
+    def event(start, end, text):
+        return f"Dialogue: 0,{stamp(start)},{stamp(end)},Default,,0,0,0,,{text}\n"
+
+    ass.write_text(header + event(first_start, first_start + .5, r"{\an7\pos(15,10)}FIRST")
+                   + event(first_start + .2, first_start + .7, r"{\an7\move(15,40,45,40)}OVERLAP")
+                   + event(first_start + 1.1, first_start + 1.5, "SECOND"), encoding="utf-8")
+    frames = []
+    results = []
+    player = Playback(deps, source, audio_output="null")
+    player.frame.connect(lambda image, *_: frames.append(image))
+    player.ass_finished.connect(lambda ok, message: results.append((ok, message)))
+    player.start()
+    try:
+        wait_for(qt_app, lambda: player.ready and player.index.complete)
+        origin = player.index.time(0)
+        if video_shift:
+            assert origin - player.info.start >= video_shift
+        if vfr:
+            assert player.info.start < 0 and origin == 0  # Opus pre-roll precedes the first video frame.
+        relative = [player.index.time(i) - origin for i in range(len(player.index.pts))]
+        selected = {0}
+        for point in (first_start - max(video_shift, .2), first_start - .1, first_start, first_start + .2, first_start + .5,
+                      first_start + .8, first_start + 1.1, first_start + 1.6):
+            if point >= 0:
+                selected.add(next(i for i, time in enumerate(relative) if time >= Fraction(str(round(point, 2)))))
+        selected = sorted(selected)
+        select = "+".join(f"eq(n\\,{frame})" for frame in selected)
+        references = []
+        for filters in (f"select={select}", f"setpts=PTS-STARTPTS,ass=timing.ass,select={select}"):
+            raw = ffmpeg_run(ffmpeg, ["-i", str(source), "-vf", filters, "-fps_mode", "passthrough",
+                                     "-pix_fmt", "rgb24", "-c:v", "rawvideo", "-threads", "1",
+                                     "-f", "rawvideo", "-"], cwd=tmp_path)
+            size = WIDTH * HEIGHT * 3
+            assert len(raw) == len(selected) * size
+            references.append([QImage(raw[i:i+size], WIDTH, HEIGHT, WIDTH * 3,
+                                       QImage.Format.Format_RGB888).copy() for i in range(0, len(raw), size)])
+        expected = {n: changed_bounds(a, b) for n, a, b in zip(selected, *references, strict=True)}
+        assert any(expected.values()) and None in expected.values()
+        player.seek_frame(selected[-1])
+        wait_for(qt_app, lambda: not player.seeking)
+        player.change_ass("open", ass)
+        wait_for(qt_app, lambda: results)
+        assert results[-1] == (True, "")
+        for frame, baseline in zip(selected, references[0], strict=True):
+            player.seek_frame(frame)
+            wait_for(qt_app, lambda: not player.seeking)
+            assert player.frame_number == frame
+            rendered = changed_bounds(baseline, frames[-1])
+            assert bool(rendered) == bool(expected[frame]), (frame, relative[frame], rendered, expected[frame])
+            if rendered:
+                assert all(abs(a - b) <= 2 for a, b in zip(rendered, expected[frame], strict=True))
+        if first_start:
+            start = next(n for n in selected if expected[n])
+            before = start - 1
+            player.seek_frame(before)
+            wait_for(qt_app, lambda: not player.seeking)
+            assert player.frame_number == before
+            assert changed_bounds(references[0][0], frames[-1]) is None
+            played = {}
+
+            def record(image, *_):
+                if player.frame_number is not None:
+                    played[player.frame_number] = image
+
+            player.frame.connect(record)
+            player.set_paused(False)
+            wait_for(qt_app, lambda: start in played)
+            player.set_paused(True)
+            wait_for(qt_app, lambda: player.player.text("pause") == "yes")
+            assert changed_bounds(references[0][0], played[start])
+            player.frame.disconnect(record)
+        player.seek_frame(0)
+        wait_for(qt_app, lambda: not player.seeking)
+        player.change_ass("reload")
+        wait_for(qt_app, lambda: len(results) == 2)
+        assert results[-1] == (True, "")
+        player.change_ass("unload")
+        wait_for(qt_app, lambda: len(results) == 3)
+        assert results[-1] == (True, "")
+        player.change_ass("open", ass)
+        wait_for(qt_app, lambda: len(results) == 4)
+        assert results[-1] == (True, "")
+    finally:
+        player.close()
 
 
 def test_real_ass_boundaries_reload_and_independent_libass(qt_app, tmp_path, backend):
@@ -373,4 +486,171 @@ def test_real_project_relink_stale_load_and_overlay_click(qt_app, qt_callback_gu
     finally:
         media.shutdown()
         # The relinked project has already been saved above.
+        window.close()
+
+
+def test_real_project_frame_index_reuse_relink_and_invalidation(
+    qt_app, qt_callback_guard, tmp_path, backend, monkeypatch,
+):
+    deps, ffmpeg = backend
+    source = make_video(ffmpeg, tmp_path, "episode.mp4", times=list(range(0, 800, 100)))
+    other = make_video(ffmpeg, tmp_path, "other.mp4", times=list(range(0, 500, 100)))
+    path, copy = tmp_path / "episode.msub", tmp_path / "Save As.msub"
+    save_project(path, Project("Keep me", video_path=source.name, ass_path=str(DEMO_ASS)))
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("media/libmpv", str(deps.libmpv))
+    settings.setValue("media/ffprobe", str(deps.ffprobe))
+    window = MainWindow(settings)
+    media = window.editor.media
+    decoded = []
+    decode = Playback._start_decoding
+    pending_first_save = []
+
+    def count_decoding(session):
+        decoded.append(session.path)
+        decode(session)
+
+    monkeypatch.setattr(Playback, "_start_decoding", count_decoding)
+
+    def ready():
+        wait_for(qt_app, lambda: media.session and media.session.cached_index, media.status.text)
+        return media.session
+
+    try:
+        window._set_project(load_project(path), path)
+        first = media.pending
+        first.opened.connect(lambda: pending_first_save.append(window.save_project()))
+        first = ready()
+        original = first.cached_index
+        assert pending_first_save == [True] and load_project(path).frame_index is None
+        assert decoded == [source]
+        assert "next Save" in media.status.text() and not window.has_unsaved_changes
+        assert window.save_project()
+        assert load_project(path).frame_index == original
+        assert window._save_to(copy)
+        assert load_project(copy).frame_index == original
+
+        window._set_project(load_project(copy), copy)
+        restored = ready()
+        assert restored.index_reused and decoded == [source]
+        assert tuple(restored.index.pts) == original.pts
+        wait_for(qt_app, lambda: restored.subtitle_id not in (None, "no"))
+        restored.seek_frame(1)
+        wait_for(qt_app, lambda: not restored.seeking)
+        assert restored.frame_number == 1
+        assert media.canvas.image.pixmap().toImage().pixelColor(18, 12).red() > 190
+
+        window._set_project(Project(), None)
+        renamed = source.with_name("relocated.mp4")
+        source.rename(renamed)
+        window._set_project(load_project(copy), copy)
+        assert media.session is None and media.pending is None
+        assert window.save_project() and load_project(copy).frame_index == original
+        media.open_video(renamed)
+        assert ready().index_reused and decoded == [source]
+        assert window.save_project() and load_project(copy).video_path == renamed.name
+
+        window._set_project(Project(), None)
+        # Replace the file at the same path. The project still carries the old fingerprint.
+        shutil.copyfile(other, renamed)
+        window._set_project(load_project(copy), copy)
+        rebuilt = ready()
+        assert not rebuilt.index_reused and decoded == [source, renamed]
+        assert rebuilt.cached_index.video_sha256 != original.video_sha256
+        assert len(rebuilt.index.pts) == 5 and window.save_project()
+
+        data = json.loads(copy.read_bytes())
+        data["frame_index"]["pts"] = "corrupt"
+        copy.write_text(json.dumps(data), encoding="utf-8")
+        window._set_project(load_project(copy), copy)
+        assert not ready().index_reused and decoded == [source, renamed, renamed]
+        assert window.current_project.translated_text == "Keep me"
+    finally:
+        media.shutdown()
+        window._set_project(Project(), None)
+        window.close()
+
+
+def test_keyboard_shortcuts_and_zoom_order(qt_app, qt_callback_guard, tmp_path, backend, monkeypatch):
+    deps, ffmpeg = backend
+    source = make_video(ffmpeg, tmp_path, "keyboard.mp4", times=list(range(0, 2200, 100)))
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("media/libmpv", str(deps.libmpv))
+    settings.setValue("media/ffprobe", str(deps.ffprobe))
+    window = MainWindow(settings)
+    window.show()
+    window.activateWindow()
+    media = window.editor.media
+    media.mute.setChecked(True)
+    original_step = media._step
+    requested = []
+
+    def step(direction):
+        requested.append((direction, media.session.frame_number))
+        return original_step(direction)
+
+    monkeypatch.setattr(media, "_step", step)
+
+    def focus(widget):
+        widget.setFocus()
+        wait_for(qt_app, lambda: QApplication.focusWidget() is widget)
+
+    def press(widget, key, frame):
+        QTest.keyClick(widget, key)
+        wait_for(qt_app, lambda: session.frame_number == frame and not session.seeking,
+                 lambda: str((session.frame_number, session.raw_time, session._seek,
+                              media._queued_time, media._steps, media.status.text(), requested)))
+
+    try:
+        zoom = media.findChild(QComboBox)
+        assert [zoom.itemText(i) for i in range(zoom.count())] == [
+            "Fit to window", "50%", "Actual size (100%)", "150%", "200%",
+        ]
+        assert [zoom.itemData(i) for i in range(zoom.count())] == [None, .5, 1., 1.5, 2.]
+        media.open_video(source)
+        wait_for(qt_app, lambda: media.session and media.session.index.complete)
+        session = media.session
+        focus(media.play_button)
+        press(media.play_button, Qt.Key.Key_BracketRight, 1)
+        focus(media.timeline_slider)
+        press(media.timeline_slider, Qt.Key.Key_Right, 2)
+        press(media.timeline_slider, Qt.Key.Key_Left, 1)
+        press(media.timeline_slider, Qt.Key.Key_BracketLeft, 0)
+        press(media.timeline_slider, Qt.Key.Key_End, 21)
+        press(media.timeline_slider, Qt.Key.Key_Home, 0)
+        for _ in range(4):
+            QTest.keyClick(media.timeline_slider, Qt.Key.Key_BracketRight)
+        wait_for(qt_app, lambda: session.frame_number == 4 and not session.seeking and not media._steps,
+                 lambda: str((session.frame_number, media._steps, media.status.text(), requested)))
+        focus(media.time_input)
+        media.time_input.setText("123")
+        QTest.keyClick(media.time_input, Qt.Key.Key_Left)
+        QTest.keyClick(media.time_input, Qt.Key.Key_BracketLeft)
+        assert media.time_input.text() == "12[3" and session.frame_number == 4
+        focus(media.volume)
+        media.volume.setValue(25)
+        QTest.keyClick(media.volume, Qt.Key.Key_Left)
+        assert media.volume.value() == 24 and session.frame_number == 4
+        focus(media.play_button)
+        QTest.keyClick(media.play_button, Qt.Key.Key_Space)
+        wait_for(qt_app, lambda: not session.paused and session.player.text("pause") == "no")
+        QTest.keyClick(media.play_button, Qt.Key.Key_Space)
+        wait_for(qt_app, lambda: session.paused and session.player.text("pause") == "yes")
+        previous = session.frame_number
+        dialog = QDialog(window)
+        dialog.setModal(True)
+        dialog.show()
+        wait_for(qt_app, lambda: QApplication.activeModalWidget() is dialog)
+        QTest.keyClick(dialog, Qt.Key.Key_End)
+        dialog.close()
+        window.tabs.setCurrentWidget(window.font_finder)
+        window.activateWindow()
+        wait_for(qt_app, lambda: QApplication.activeWindow() is window)
+        text = window.font_finder.translated_text
+        focus(text)
+        QTest.keyClick(text, Qt.Key.Key_BracketRight)
+        assert text.toPlainText() == "]" and session.frame_number == previous
+    finally:
+        media.shutdown()
+        window._set_project(Project(), None)
         window.close()

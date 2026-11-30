@@ -160,7 +160,9 @@ class FrameIndex:
         except (KeyError, ValueError):
             self.problem = "A decoded frame has no source presentation timestamp."
             return
-        if self.pts and pts <= self.pts[-1]:
+        if not -(2**63) < pts < 2**63:
+            self.problem = "A decoded presentation timestamp is outside the signed 64-bit range."
+        elif self.pts and pts <= self.pts[-1]:
             self.problem = "Duplicate or decreasing video presentation timestamps."
         elif len(self.pts) >= MAX_FRAMES:
             self.problem = "The frame index reached its one-million-frame limit."

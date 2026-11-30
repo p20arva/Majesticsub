@@ -29,6 +29,7 @@ def test_project_round_trip_and_replace(tmp_path):
         "screenshot": None,
         "video_path": None,
         "ass_path": None,
+        "frame_index": None,
     }
     assert list(tmp_path.iterdir()) == [path]
 
@@ -44,6 +45,7 @@ def test_embedded_screenshot_round_trip(tmp_path):
         "screenshot": {"png_base64": ONE_PIXEL_PNG, "label": "看板.png"},
         "video_path": None,
         "ass_path": None,
+        "frame_index": None,
     }
     assert list(tmp_path.iterdir()) == [path]
 
@@ -63,6 +65,7 @@ def test_schema_one_upgrades_on_save(tmp_path):
         "screenshot": None,
         "video_path": None,
         "ass_path": None,
+        "frame_index": None,
     }
 
 

@@ -50,5 +50,7 @@ The `.msub` project format will preserve objects, layers, keyframes, animation c
 - Play local MKV and MP4 with audio. Expose stream metadata, volume, mute, timeline and timestamp seeks, and first, last, previous, and next frame controls when the frame index can verify selection.
 - Index actual source presentation timestamps without delaying first preview for a full scan. Flag unavailable timestamps and clear stale results on replacement.
 - Provide an aspect-correct, zoomable Qt scene with actual libass rendering for external ASS, including paused frames, subtitle reload, and visibility controls.
-- Store video and ASS references in schema 3 with schema 1 and 2 compatibility, missing-media status, and relinking.
+- Store video and ASS references and a completed, validated decoded frame index in schema 4. Read schemas 1 through 3 and support missing media and relinking.
+- Support bracket and arrow frame stepping, Space play or pause, and Home and End in the editor. Keep text editing and dialog input independent.
+- Render authored ASS event times and gaps relative to the first displayed video frame, including after seeks and frame stepping.
 - Support explicit local backend setup. Preserve Smart Font Finder and project functionality when media dependencies are missing.

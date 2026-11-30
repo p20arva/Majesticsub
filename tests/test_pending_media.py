@@ -27,6 +27,7 @@ class ControlledPlayback(QObject):
         })
         self.index = FrameIndex(Fraction(1, 1000))
         self.index.complete = True
+        self.index_for_save = None
         self.frame_number = None
         self.duration = self.info.duration
         self.position = Fraction(0)
@@ -47,6 +48,9 @@ class ControlledPlayback(QObject):
 
     def set_paused(self, value):
         self.paused = value
+
+    def index_status(self, persisted):
+        return ""
 
     def set_audio(self, volume, muted):
         pass

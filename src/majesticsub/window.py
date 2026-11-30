@@ -66,7 +66,7 @@ class MainWindow(QMainWindow):
     @property
     def current_project(self) -> Project:
         video, ass = self._references()
-        return Project(self._translated_text(), self.font_finder.screenshot, video, ass)
+        return Project(self._translated_text(), self.font_finder.screenshot, video, ass, self.editor.media.frame_index)
 
     def _references(self) -> tuple[str | None, str | None]:
         media = self.editor.media
@@ -137,7 +137,7 @@ class MainWindow(QMainWindow):
                 self.font_finder.clear_screenshot()
         with QSignalBlocker(self.editor.media):
             self.editor.media.set_references(
-                resolve_reference(project.video_path, path), resolve_reference(project.ass_path, path)
+                resolve_reference(project.video_path, path), resolve_reference(project.ass_path, path), project.frame_index
             )
         self.saved_project = self.current_project
         self._screenshot_dirty = False
@@ -229,9 +229,15 @@ class MainWindow(QMainWindow):
             return False
         self.project_path = path
         self.saved_project = project
+        media = self.editor.media
+        media.persisted_index = project.frame_index
+        media.refresh()
         self._screenshot_dirty = False
         self._update_title()
-        self.statusBar().showMessage("Project saved", 4000)
+        message = "Project saved"
+        if project.video_path and not project.frame_index and media.session:
+            message += " without a validated frame index"
+        self.statusBar().showMessage(message, 4000)
         return True
 
     def show_settings(self) -> None:

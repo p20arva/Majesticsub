@@ -1,14 +1,18 @@
 """Own one libmpv player and its cancellable FFprobe jobs."""
 
 import json
+import os
 import time
+from concurrent.futures import Future
 from fractions import Fraction
 from pathlib import Path
+from threading import Event, Thread
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 from PySide6.QtGui import QImage
 
-from .media import METADATA_FIELDS, PROBE_INPUT, Dependencies, FrameIndex, MediaError, parse_metadata
+from .frame_cache import CachedFrameIndex, file_stamp, fingerprint
+from .media import METADATA_FIELDS, PROBE_INPUT, Dependencies, FrameIndex, parse_metadata
 from .mpv import Mpv, MpvError
 
 
@@ -27,6 +31,14 @@ class Playback(QObject):
         self.player = None
         self.info = None
         self.index = FrameIndex(None)
+        self.candidate_index = None
+        self.cached_index = None
+        self.index_reused = False
+        self._stamp = None
+        self._hash = None
+        self._hash_result: Future[str | None] | None = None
+        self._cancel_hash = Event()
+        self._first_raw = None
         self.raw_time = None
         self._clock = None
         self.paused = True
@@ -40,6 +52,9 @@ class Playback(QObject):
         self.first_frame_ms = None
         self._started = 0.0
         self._index_started = 0.0
+        self._index_finished = None
+        self._index_notice_at = 0.0
+        self._index_note = ""
         self._loaded = False
         self._disposed = False
         self._display_size = None
@@ -61,6 +76,11 @@ class Playback(QObject):
 
     def start(self) -> None:
         self._started = time.monotonic()
+        try:
+            self._stamp = file_stamp(self.path.stat())
+        except OSError as error:
+            self.failed.emit(f"Could not inspect the video. {error}")
+            return
         self._process.setArguments([
             *PROBE_INPUT, "-probesize", "8388608", "-analyzeduration", "5000000",
             "-show_entries", f"{METADATA_FIELDS}:program_version=version",
@@ -76,6 +96,7 @@ class Playback(QObject):
     def _probe_failed(self, message: str) -> None:
         if self._phase == "index":
             self.index.problem = message
+            self._index_finished = time.monotonic()
             self.changed.emit()
         else:
             self.failed.emit(message)
@@ -106,8 +127,6 @@ class Playback(QObject):
         if len(self._output) > 64 * 1024:
             self.index.problem = "FFprobe returned an oversized frame record."
             self._process.kill()
-        self.changed.emit()
-
     def _probe_finished(self, exit_code, _) -> None:
         if self._disposed:
             return
@@ -119,10 +138,15 @@ class Playback(QObject):
             if self._output:
                 self.index.append(bytes(self._output).rstrip(b"\r"))
                 self._output.clear()
-            if not self.index.problem and (exit_code or not self.index.pts):
-                self.index.problem = "FFprobe could not build a complete presentation timestamp index."
+            if not self.index.problem and (exit_code or self._errors or not self.index.pts):
+                details = self._errors.decode("utf-8", errors="replace").strip()
+                self.index.problem = f"FFprobe could not build a complete presentation timestamp index. {details[:300]}".strip()
+            if not self._same_file():
+                self.index.problem = "The video changed during indexing. Reopen it to rebuild the index."
             if not self.index.problem:
                 self.index.complete = True
+                self._capture_index()
+            self._index_finished = time.monotonic()
             self.changed.emit()
             return
         if exit_code:
@@ -135,8 +159,6 @@ class Playback(QObject):
             self.player = Mpv(self.dependencies.libmpv, audio_output=self.audio_output)
             self.backend_version = self.player.text("mpv-version") or "libmpv 2"
             self.decoder_version = self.player.text("ffmpeg-version") or "unknown"
-            # Libmpv keeps source PTS. External ASS events are relative to the media start.
-            self.player.command("set", "sub-delay", f"{float(self.info.start):.9f}")
             self.player.command("loadfile", str(self.path), "replace", reply=0)
         except (ValueError, TypeError, KeyError, MpvError) as error:
             self.failed.emit(f"Could not prepare video. {error}")
@@ -148,15 +170,84 @@ class Playback(QObject):
             self.index.problem = "The active video track differs from the indexed FFprobe track."
         if self.index.problem:
             return
-        self._phase = "index"
         self._index_started = time.monotonic()
+        self._phase = "verify"
+        self._hash_result = result = Future()
+        path, stamp, cancelled = self.path, self._stamp, self._cancel_hash
+
+        def hash_video():
+            try:
+                result.set_result(fingerprint(path, stamp, cancelled))
+            except OSError:
+                result.set_result(None)
+
+        Thread(target=hash_video, name="Majesticsub video fingerprint", daemon=True).start()
+        if self.candidate_index is None:
+            self._start_decoding()
+
+    def _start_decoding(self) -> None:
+        self._phase = "index"
         self._output.clear()
         self._errors.clear()
+        threads = min(4, max(2, (os.cpu_count() or 2) // 2))
         self._process.setArguments([
-            *PROBE_INPUT, "-threads", "2", "-select_streams", str(self.info.video_index),
+            *PROBE_INPUT, "-threads", str(threads), "-select_streams", str(self.info.video_index),
             "-show_entries", "frame=pts", "-of", "compact=p=1:nk=0", "-i", str(self.path),
         ])
         self._process.start()
+
+    def _same_file(self) -> bool:
+        try:
+            return file_stamp(self.path.stat()) == self._stamp
+        except OSError:
+            return False
+
+    def _finish_hash(self, now: float) -> None:
+        self._hash = self._hash_result.result()
+        self._hash_result = None
+        candidate, self.candidate_index = self.candidate_index, None
+        if candidate is not None:
+            restored = candidate.restore(self.info, self._hash, self._first_raw) if self._hash and self._same_file() else None
+            if restored is not None:
+                self.index = restored
+                self.cached_index = candidate
+                self.index_reused = True
+                self._index_finished = now
+            else:
+                self._index_note = "Saved index did not match. "
+                self._start_decoding()
+        else:
+            self._capture_index()
+        self.changed.emit()
+
+    def _capture_index(self) -> None:
+        if self.index.complete and self._hash and self._same_file():
+            self.cached_index = CachedFrameIndex(
+                self._hash, self.info.video_index, self.index.time_base, self.info.start, tuple(self.index.pts)
+            )
+
+    @property
+    def index_for_save(self) -> CachedFrameIndex | None:
+        return self.cached_index if self.cached_index and self._same_file() else None
+
+    def index_status(self, persisted) -> str:
+        elapsed = (self._index_finished or time.monotonic()) - self._index_started if self._index_started else 0
+        count = f"{len(self.index.pts):,} frames · {elapsed:.1f} s"
+        if self.index.problem:
+            return f"Index unavailable · {count} · {self.index.problem}"
+        if self.index_reused:
+            if self.cached_index is persisted:
+                return f"Reused saved index · {count}"
+            return f"Reused frame index · {count} · included on next Save"
+        if self.index.complete:
+            if self.cached_index:
+                state = "saved" if self.cached_index is persisted else "included on next Save"
+            else:
+                state = "verifying media" if self._hash_result else "media validation failed"
+            return f"Index complete · {count} · {state}"
+        if self._phase == "verify":
+            return f"Verifying saved index · {elapsed:.1f} s"
+        return f"{self._index_note}Indexing · {count}"
 
     @property
     def frame_number(self) -> int | None:
@@ -192,9 +283,21 @@ class Playback(QObject):
         if not self.ready and now - self._started > 20:
             self.failed.emit("Timed out waiting for the first video frame.")
             return
-        if self._phase == "index" and not self.index.problem and not self.index.complete and now - self._index_started > 900:
+        if self._hash_result is not None and self._hash_result.done():
+            self._finish_hash(now)
+        if self._hash_result is not None and now - self._index_started > 900:
+            self._cancel_hash.set()
+            self._hash_result = None
+            if self._phase == "verify":
+                self.index.problem = "Media verification reached its 15-minute processing limit."
+                self._index_finished = now
+            self.changed.emit()
+        if self._phase == "index" and self._index_finished is None and now - self._index_started > 900:
             self.index.problem = "The frame index reached its 15-minute processing limit."
             self._process.kill()
+            self._index_finished = now
+        if self._index_started and self._index_finished is None and now >= self._index_notice_at:
+            self._index_notice_at = now + .25
             self.changed.emit()
         if self.player is None:
             return
@@ -249,6 +352,11 @@ class Playback(QObject):
         self.raw_time = self.player.number("time-pos")
         self.frame.emit(image, width, height)
         if not self.ready:
+            self._first_raw = self.raw_time
+            # With source PTS enabled, translate ASS time zero to the first displayed video frame.
+            # The container can start earlier, for example when audio leads video.
+            if self.raw_time is not None:
+                self.player.command("set", "sub-delay", f"{self.raw_time:.9f}")
             self.ready = True
             self.first_frame_ms = (time.monotonic() - self._started) * 1000
             self._start_index()
@@ -358,6 +466,7 @@ class Playback(QObject):
         if self._disposed:
             return
         self._disposed = True
+        self._cancel_hash.set()
         self._timer.stop()
         if self._process.state() != QProcess.ProcessState.NotRunning:
             self._process.kill()

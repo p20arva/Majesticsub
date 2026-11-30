@@ -5,7 +5,10 @@
 - Added local MKV and MP4 playback and audio controls using libmpv, with a composited Qt scene for video and future interactive overlays.
 - Added FFprobe media inspection, timestamp seeking, and forward and backward frame navigation backed by decoded presentation timestamps.
 - Added external ASS open, reload, visibility, and unload with libass rendering on playback and paused frames.
-- Added schema 3 video and ASS references, missing media relinking, and schema 1 and 2 migration.
+- Added video and ASS references, missing media relinking, and schema 4 persistence for validated decoded frame indexes. Projects from schemas 1 through 3 migrate on save.
+- Tuned decoded-frame indexing threads and limited indexing progress updates. Video opens before indexing and saved index verification.
+- Added editor-wide frame-step keys and ordered zoom from Fit through 200%.
+- Aligned authored ASS time zero with the first displayed video frame, including files whose audio starts earlier.
 - Added synthetic media integration tests and a reproducible ASS preview script.
 - Stabilized canvas resizing and zoom transitions across Qt scrollbar thresholds.
 - Kept project actions from saving stale media references while a replacement or ASS unload is in progress.

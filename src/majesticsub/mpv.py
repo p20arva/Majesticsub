@@ -53,7 +53,7 @@ class Mpv:
                 "config": "no", "load-scripts": "no", "osc": "no", "ytdl": "no",
                 "autoload-files": "no", "access-references": "no",
                 "demuxer-lavf-o": "protocol_whitelist=file",
-                "sid": "no", "embeddedfonts": "no", "sub-ass": "yes",
+                "sid": "no", "embeddedfonts": "no", "sub-ass": "yes", "sub-fix-timing": "no",
                 "osd-level": "0",
                 "vo": "libmpv", "pause": "yes", "keep-open": "yes",
                 "rebase-start-time": "no", "hr-seek-framedrop": "no",

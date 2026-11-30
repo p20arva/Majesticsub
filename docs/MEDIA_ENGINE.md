@@ -39,11 +39,13 @@ The DLL and FFprobe are opened only when video is requested. A missing or incomp
 
 ## Timing and formats
 
-FFprobe reads MKV and MP4 stream metadata and emits decoded frame PTS in presentation order. The app retains integer ticks and a rational stream time base. Libmpv plays with its source timestamps. The displayed playback clock subtracts the container start timestamp, with stream start and then zero as fallbacks when it is missing. The app sets libmpv's external subtitle delay to that same origin so ASS event time follows the media-relative clock. The timestamp input accepts seconds, minutes and seconds, or hours, minutes and seconds, with up to nine fractional digits. The clock rounds to milliseconds for display.
+FFprobe reads MKV and MP4 stream metadata and emits decoded frame PTS in presentation order. The app retains integer ticks and a rational stream time base. Libmpv plays with source timestamps. The playback clock subtracts the container start timestamp, with stream start and then zero as fallbacks when it is missing. When playing external ASS, the first displayed video frame is authored time zero. The app applies that frame's source time as libmpv's subtitle delay and disables subtitle timing correction. This preserves the authored gap when an audio track starts before video. The timestamp input accepts seconds, minutes and seconds, or hours, minutes and seconds, with up to nine fractional digits. The clock rounds to milliseconds for display. [mpv external track loading](https://github.com/mpv-player/mpv/blob/master/player/loadfile.c) · [mpv subtitle delay](https://mpv.io/manual/stable/#options-sub-delay) · [Aegisub FFmpegSource provider](https://github.com/TypesettingTools/Aegisub/blob/master/src/video_provider_ffmpegsource.cpp)
 
 Frame numbers are one-based. Nominal and average FPS are metadata labels. Frame selection uses actual PTS, comparing the rendered player's time with indexed ticks within the smaller of half a tick or 0.25 ms. A timestamp seeks to the first indexed frame at or after the requested time. An indexed request beyond the end selects the last frame. Before indexing covers the requested time, the player performs a high-resolution timestamp seek and frame identity is displayed only when it can be matched. First, previous, next, and last pause before seeking. Last becomes available after the index completes. Timeline dragging changes the displayed target, and release commits a seek. Rapid requests retain one latest pending target.
 
-The initial FFprobe job reads bounded metadata and the first frame displays before decoded indexing starts. Indexing is cancellable and capped at one million frames or 15 minutes. Missing, duplicate, or decreasing PTS and a mismatch between the FFprobe stream and libmpv's active video track disable indexed navigation. A seek that cannot confirm the selected frame shows an explicit message. A complete full-length episode index was not measured here. The source media stays on disk and can be renamed after closing in the integration tests.
+The editor handles bracket and arrow steps, Space, Home, and End on the canvas, playback controls, and timeline. Text controls, editable or navigable selectors, and dialogs keep their normal keys. The volume slider keeps arrows and Home and End. Up to 16 individual frame-step requests can wait for a seek. Held keys do not build a backlog. The zoom menu reads Fit to window, 50%, Actual size (100%), 150%, and 200%.
+
+The first frame displays before decoded indexing or saved-index verification starts. Indexing is cancellable and capped at one million frames or 15 minutes of indexing and verification combined. The status shows elapsed seconds, frame count, verification, completion, reuse, or an error. A reliable total is generally unavailable before decoding completes, so there is no estimated percentage. Missing, duplicate, or decreasing PTS and a mismatch between the FFprobe stream and libmpv's active video track disable indexed navigation. A seek that cannot confirm the selected frame shows an explicit message. [Frame index storage and validity](ARCHITECTURE.md#frame-index)
 
 | Container and codecs | Observed behavior |
 | --- | --- |
@@ -60,6 +62,30 @@ Audio synchronization tests used libmpv's null sink to verify decoded audio, pla
 The selected build reported `mpv v0.42.0-dev-g6a9819831`, internal FFmpeg `git-2026-11-29-bfce5ca`, and libass API `0x1705000`, source `21b5a54fceff49c126c201d4b51c6445287a5072`. FFprobe reported `7.1.1-full_build-www.gyan.dev`. The independent renderer was FFmpeg 7.1.1 with libass source `0.17.3-79-g1b699559025185e34d21a24cac477ca360cb917d`. At 160 × 90 the independent test compares the vector event's changed-pixel bounds within one video pixel. Differences in YUV conversion, font selection, libass revision, and font provider can change other pixels. The test for the missing demo font observes libass's font selection log. The app never claims pixel identity with other players or Aegisub builds.
 
 ## Measurements
+
+### Full-length indexing
+
+The following runs used Windows 10, a Ryzen 7 2700X with 16 logical processors, and FFprobe 7.1.1. Each synthetic 320 × 180 file contained 35,000 frames. The table gives the median of three runs of each FFprobe command against the same file. Both commands emitted byte-identical decoded output. The SHA-256 column is a separate warm-cache read, measured once per file.
+
+| Fixture | Two decoder threads | Four decoder threads | Full SHA-256 read |
+| --- | ---: | ---: | ---: |
+| H.264 CFR MP4, with B-frames | 3.527 s | 2.226 s | 0.068 s |
+| H.265 VFR MKV | 6.145 s | 4.344 s | 0.028 s |
+| AV1 CFR MKV, repeated encoded clip | 9.759 s | 9.567 s | 0.019 s |
+
+Use `ffprobe -v error -threads 2 -select_streams 0 -show_entries frame=pts -of compact=p=1:nk=0 <file>` and repeat with four threads to compare the same decoded timestamps. Changing the H.264 and H.265 output to CSV cut output size by about half but gave little speedup at the same thread count. Reading packet PTS was faster (0.32 s and 0.25 s in the initial probes), but packet timestamps arrived in a different order. Sorting them happened to match both synthetic files. This did not establish a one-to-one correspondence for missing or duplicate packet PTS, multi-frame packets, codec reordering or discard rules, edit lists, and non-zero timeline origins. The application keeps decoded indexing with two to four threads, and reuses a validated index to avoid decoding again. It limits progress notifications to four per second during indexing. Decoding dominates the measured work on these samples. Real full-resolution episodes and cold or slower storage can take considerably longer.
+
+A schema 4 example with 35,000 24000/1001-rate timestamps in a 1/1000 time base, short translated text, and media references occupied 114,314 bytes (about 112 KiB) without a screenshot. See [Frame index storage](ARCHITECTURE.md#frame-index) for validation and invalidation rules.
+
+One offscreen Qt playback run on each version measured wall time from open to a frame index usable for saving or navigation. The saved-index column includes media verification. All runs showed the first frame within 0.27–0.32 s on these files.
+
+| Fixture | Reviewed commit, fresh decode | Updated app, fresh decode and hash | Updated app, index reuse |
+| --- | ---: | ---: | ---: |
+| H.264 CFR | 3.961 s | 2.478 s | 0.385 s |
+| H.265 VFR | 6.594 s | 4.689 s | 0.316 s |
+| AV1 CFR | 10.919 s | 11.296 s | 0.303 s |
+
+### Earlier short-sample development measurements
 
 One native Qt run on the Windows 10 development host used a six-second 1280 × 720 H.264/AAC sample at 24000/1001 FPS. These are single-run observations, not performance targets.
 
