@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-SCHEMA_VERSION = 2
+from .frame_cache import CachedFrameIndex
+
+SCHEMA_VERSION = 4
 PROJECT_EXTENSION = ".msub"
 MAX_PROJECT_BYTES = 48 * 1024 * 1024
 MAX_PNG_BYTES = 32 * 1024 * 1024
@@ -60,12 +62,50 @@ class Screenshot:
 class Project:
     translated_text: str = ""
     screenshot: Screenshot | None = None
+    video_path: str | None = None
+    ass_path: str | None = None
+    frame_index: CachedFrameIndex | None = None
 
 
-def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def _reference(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or "\x00" in value or len(value) > 32767:
+        raise ProjectError("Media references must be nonempty filesystem paths or null.")
+    try:
+        value.encode("utf-8")
+    except UnicodeError as error:
+        raise ProjectError("A media reference contains invalid Unicode.") from error
+    return value
+
+
+def resolve_reference(reference: str | None, project_path: Path | None) -> Path | None:
+    if reference is None:
+        return None
+    path = Path(reference)
+    if not path.is_absolute() and project_path is not None and not path.drive and not path.root:
+        path = project_path.parent / path
+    return path
+
+
+def portable_reference(reference: str | None, project_path: Path) -> str | None:
+    if reference is None:
+        return None
+    path = Path(reference)
+    if path.is_absolute() and path.is_relative_to(project_path.parent):
+        relative = path.relative_to(project_path.parent)
+        if ".." not in relative.parts:
+            return relative.as_posix()
+    return reference
+
+
+_DUPLICATE_FIELDS = object()
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object] | object:
     fields = dict(pairs)
     if len(fields) != len(pairs):
-        raise ProjectError("Project files cannot contain duplicate fields.")
+        return _DUPLICATE_FIELDS
     return fields
 
 
@@ -93,28 +133,36 @@ def load_project(path: Path) -> Project:
         raise ProjectError("The project exceeds the 48 MiB file limit.")
     try:
         data = json.loads(contents.decode("utf-8"), object_pairs_hook=_unique_fields)
-    except ProjectError:
-        raise
     except (ValueError, RecursionError) as error:
         raise ProjectError("The file is not a valid UTF-8 JSON project.") from error
 
+    if data is _DUPLICATE_FIELDS:
+        raise ProjectError("Project files cannot contain duplicate fields.")
     if not isinstance(data, dict) or type(data.get("schema_version")) is not int:
         raise ProjectError("The project must contain an integer schema_version.")
     version = data["schema_version"]
-    if version not in (1, SCHEMA_VERSION):
+    if version not in (1, 2, 3, SCHEMA_VERSION):
         raise ProjectError(f"Project schema version {version} is unsupported.")
     fields = {"schema_version", "translated_text"}
-    if version == SCHEMA_VERSION:
+    if version >= 2:
         fields.add("screenshot")
+    if version >= 3:
+        fields.update(("video_path", "ass_path"))
+    if version >= 4:
+        fields.add("frame_index")
     if data.keys() != fields or not isinstance(data["translated_text"], str):
         raise ProjectError(f"The project fields do not match schema {version}.")
     try:
         data["translated_text"].encode("utf-8")
     except UnicodeError as error:
         raise ProjectError("The translated text contains invalid Unicode.") from error
+    video_path = _reference(data.get("video_path"))
     return Project(
         translated_text=data["translated_text"],
         screenshot=_load_screenshot(data.get("screenshot")),
+        video_path=video_path,
+        ass_path=_reference(data.get("ass_path")),
+        frame_index=CachedFrameIndex.from_json(data.get("frame_index")) if video_path else None,
     )
 
 
@@ -130,6 +178,9 @@ def save_project(path: Path, project: Project) -> None:
         "schema_version": SCHEMA_VERSION,
         "translated_text": project.translated_text,
         "screenshot": embedded,
+        "video_path": _reference(project.video_path),
+        "ass_path": _reference(project.ass_path),
+        "frame_index": project.frame_index.to_json() if project.video_path and project.frame_index else None,
     }
     contents = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     if len(contents) > MAX_PROJECT_BYTES:

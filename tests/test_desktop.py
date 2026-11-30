@@ -24,7 +24,7 @@ def test_application_version(qt_app, tmp_path, monkeypatch):
     about_messages = []
     monkeypatch.setattr(QMessageBox, "about", lambda parent, title, text: about_messages.append(text))
     window.show_about()
-    assert version("Majesticsub") == __version__ == "0.0.1"
+    assert version("Majesticsub") == __version__ == "0.0.2"
     assert window.windowTitle() == APP_TITLE == f"Majesticsub v{__version__}"
     assert APP_TITLE in about_messages[0]
     window.close()
